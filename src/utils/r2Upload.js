@@ -35,13 +35,14 @@ const KNOWN_BUCKETS = new Set([
 const UPLOAD_TIMEOUT_MS = 110000; // covers up to MAX_TRIES attempts
 
 const FRIENDLY = "Couldn't upload the photo. Check your connection and try again.";
+const DIRECT_TIMEOUT_MS = 12000; // the direct-to-R2 leg: if this network can't reach R2 quickly, stop waiting
 const TRY_TIMEOUT_MS = 25000; // per request: a stalled connection fails fast and gets retried
 const MAX_TRIES = 3;
 
 // fetch that gives up after TRY_TIMEOUT_MS instead of hanging on a bad signal.
-async function timedFetch(url, opts) {
+async function timedFetch(url, opts, ms = TRY_TIMEOUT_MS) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TRY_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), ms);
   try { return await fetch(url, { ...opts, signal: ctrl.signal }); } finally { clearTimeout(timer); }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -58,17 +59,23 @@ async function uploadViaServer(pathname, file, contentType) {
     res = await timedFetch(`/api/r2-upload-proxy?pathname=${encodeURIComponent(pathname)}&contentType=${encodeURIComponent(contentType)}`, {
       method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
     });
-  } catch (e) { throw new RetryableError(FRIENDLY); }
+  } catch (e) { throw new RetryableError(`${FRIENDLY} (server upload: ${e.name === "AbortError" ? "timed out" : e.message})`); }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 413) throw new Error("That photo is too large. Pick a smaller one and try again.");
-    if (res.status >= 500 || res.status === 429) throw new RetryableError(body.error || FRIENDLY);
-    throw new Error(body.error || FRIENDLY);
+    if (res.status >= 500 || res.status === 429) throw new RetryableError(`${body.error || FRIENDLY} (server ${res.status})`);
+    throw new Error(`${body.error || FRIENDLY} (server ${res.status})`);
   }
   return body.publicUrl;
 }
 
+// Some networks (certain wifi/ISP/DNS setups) can't reach R2 directly even
+// though our own site works. Once the direct route has failed in this tab,
+// later uploads go straight through our server instead of waiting again.
+let directBlocked = false;
+
 async function attemptUpload(pathname, file, contentType) {
+  if (directBlocked) return uploadViaServer(pathname, file, contentType);
   let url, publicUrl;
   try {
     const tokenRes = await timedFetch("/api/r2-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pathname, contentType }) });
@@ -84,9 +91,10 @@ async function attemptUpload(pathname, file, contentType) {
     return uploadViaServer(pathname, file, contentType); // couldn't reach the mint route: try the server upload
   }
   try {
-    const putRes = await timedFetch(url, { method: "PUT", headers: { "Content-Type": contentType }, body: file });
+    const putRes = await timedFetch(url, { method: "PUT", headers: { "Content-Type": contentType }, body: file }, DIRECT_TIMEOUT_MS);
     if (putRes.ok) return publicUrl;
-  } catch (e) { /* "Failed to fetch" / timeout: CORS or network. Fall through to the server route. */ }
+    directBlocked = true;
+  } catch (e) { directBlocked = true; /* "Failed to fetch" / timeout: CORS or network. Fall through to the server route. */ }
   return uploadViaServer(pathname, file, contentType);
 }
 
@@ -103,7 +111,7 @@ async function uploadToR2Inner(bucket, path, file, contentType) {
       await sleep(800 * (i + 1));
     }
   }
-  throw new Error(/failed to fetch|networkerror|aborted/i.test(lastErr?.message || "") ? FRIENDLY : (lastErr?.message || FRIENDLY));
+  throw new Error(lastErr?.message || FRIENDLY);
 }
 
 export async function uploadToR2(bucket, path, file, contentType) {
