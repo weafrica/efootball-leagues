@@ -4,6 +4,7 @@ import { logActivity } from "./activityLog";
 import { compressImage } from "./utils/imageCompress";
 import { toProxiedUrl } from "./utils/mediaUrl";
 import { ShopHeroBanner } from "./ShopHeroBanner.jsx";
+import ShopThumb from "./ShopThumb.jsx";
 import ProductReviews, { StarRow } from "./ShopReviews.jsx";
 import { parseTemplates } from "./ShopMessages.jsx";
 import { ReturnStatus, RequestReturn, RETURNABLE_STATUSES, latestReturn, returnIsOpen } from "./ShopReturns.jsx";
@@ -1162,7 +1163,7 @@ function DepartmentStrip({ groups, onSelect, deptNum, c }) {
           return (
             <button key={dept.id} onClick={() => onSelect(dept.id)} className="shrink-0 w-[104px] text-left snap-start" aria-label={`${dept.name}, ${items.length} items`}>
               <span className="block w-[104px] h-[104px] rounded-2xl overflow-hidden relative" style={{ background: tint }}>
-                {photo && <img src={toProxiedUrl(photo)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />}
+                {photo && <ShopThumb src={photo} width={240} className="w-full h-full object-cover" />}
               </span>
               <span className="block font-body text-[13px] font-semibold leading-tight mt-2 line-clamp-2" style={{ color: c.text }}>{dept.name}</span>
               <span className="block font-body text-xs mt-0.5" style={{ color: c.textFaint }}>{items.length} item{items.length === 1 ? "" : "s"}</span>
@@ -1195,7 +1196,7 @@ function NewArrivals({ products, onOpen, onQuickAdd, title = "New arrivals", c }
             <div key={p.id} role="button" tabIndex={0} onClick={() => onOpen(p)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onOpen(p)}
               className="shrink-0 w-[150px] snap-start rounded-xl overflow-hidden border cursor-pointer" style={{ background: c.surface, borderColor: c.border }}>
               <div className="aspect-square relative" style={{ background: c.surfaceHover }}>
-                {p.image_url && <img src={toProxiedUrl(p.image_url)} alt={p.name} loading="lazy" decoding="async" className="w-full h-full object-cover" />}
+                {p.image_url && <ShopThumb src={p.image_url} width={320} alt={p.name} className="w-full h-full object-cover" />}
                 {dealPercent(p) > 0 && (
                   <span className="absolute top-2 left-2 font-body text-[11px] font-extrabold px-2 py-0.5 rounded-md" style={{ background: "#C4293A", color: "#fff" }} data-testid="deal-badge">-{dealPercent(p)}%</span>
                 )}
@@ -1405,7 +1406,7 @@ function ProductGrid({ products, loading, onOpen, onQuickAdd, c }) {
             onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onOpen(p)}
             className="text-left rounded-xl overflow-hidden border cursor-pointer" style={{ background: c.surface, borderColor: c.border, opacity: p.active ? 1 : 0.5 }}>
             <div className="aspect-square relative flex items-center justify-center" style={{ background: c.surfaceHover }}>
-              {p.image_url ? <img src={toProxiedUrl(p.image_url)} alt={p.name} loading="lazy" decoding="async" className="w-full h-full object-cover" /> : <ImageIcon size={28} style={{ color: c.textFaint }} />}
+              {p.image_url ? <ShopThumb src={p.image_url} width={480} alt={p.name} className="w-full h-full object-cover" /> : <ImageIcon size={28} style={{ color: c.textFaint }} />}
               <HeartButton productId={p.id} name={p.name} className="absolute top-2 right-2" size={15} c={c} />
               {canQuickAdd && (
                 <button onClick={(e) => { e.stopPropagation(); onQuickAdd(p); }} aria-label={`Add ${p.name} to cart`}
@@ -1575,7 +1576,7 @@ function ProductModal({ product, related = [], alsoBought = [], onOpenRelated, o
                 {list.map((r) => (
                   <button key={r.id} onClick={() => onOpenRelated && onOpenRelated(r)} className="shrink-0 w-[110px] text-left" aria-label={`${r.name}, ${formatMoney(r.price)}`}>
                     <span className="block w-[110px] h-[110px] rounded-xl overflow-hidden" style={{ background: c.surfaceHover }}>
-                      {r.image_url ? <img src={toProxiedUrl(r.image_url)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" /> : <span className="w-full h-full flex items-center justify-center"><ImageIcon size={22} style={{ color: c.textFaint }} /></span>}
+                      {r.image_url ? <ShopThumb src={r.image_url} width={240} className="w-full h-full object-cover" /> : <span className="w-full h-full flex items-center justify-center"><ImageIcon size={22} style={{ color: c.textFaint }} /></span>}
                     </span>
                     <span className="block font-body text-xs leading-tight mt-1.5 line-clamp-2" style={{ color: c.text }}>{r.name}</span>
                     <span className="block font-mono text-xs font-bold mt-0.5" style={{ color: SHOP_GOLD }}>{formatMoney(r.price)}</span>
@@ -1617,7 +1618,7 @@ function CartView({ cart, onUpdateQty, onRemove, onCheckout, onContinue, c }) {
             {cart.map((it) => (
               <div key={it.key} className="flex items-center gap-3 rounded-xl p-2.5 border" style={{ background: c.surface, borderColor: c.border }}>
                 <div className="w-12 h-12 rounded-lg overflow-hidden flex items-center justify-center shrink-0" style={{ background: c.surfaceHover }}>
-                  {it.image_url ? <img src={toProxiedUrl(it.image_url)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" /> : <ImageIcon size={16} style={{ color: c.textFaint }} />}
+                  {it.image_url ? <ShopThumb src={it.image_url} width={160} className="w-full h-full object-cover" /> : <ImageIcon size={16} style={{ color: c.textFaint }} />}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="font-body text-xs font-semibold truncate">{it.name}</div>

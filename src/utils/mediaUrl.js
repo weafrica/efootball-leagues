@@ -70,3 +70,12 @@ export function proxiedMediaUrl(bucket, path) {
   }
   return `/api/image?bucket=${encodeURIComponent(bucket)}&path=${encodeURIComponent(path)}`;
 }
+
+// A small resized copy of a photo, for grids, strips and cart rows (see
+// api/thumb.js). Only for https photos on our own storage; anything else,
+// including relative proxy paths, is returned unchanged. Pair with the
+// <ShopThumb> component, which falls back to the original if the resize fails.
+export function thumbUrl(url, width = 480) {
+  if (!url || typeof url !== "string" || !/^https:\/\//i.test(url)) return url;
+  return `/api/thumb?w=${width}&url=${encodeURIComponent(url)}`;
+}

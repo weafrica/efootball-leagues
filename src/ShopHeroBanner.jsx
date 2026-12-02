@@ -8,7 +8,7 @@
 import React, { useState, useEffect } from "react";
 import { ChevronRight, ImageIcon } from "lucide-react";
 import { supabase } from "./supabaseClient";
-import { toProxiedUrl } from "./utils/mediaUrl";
+import ShopThumb from "./ShopThumb.jsx";
 
 const SHOP_GOLD = "#D4A017";
 const SHOP_NAME = "WeAfrica Shop";
@@ -55,7 +55,7 @@ function FeaturedTiles({ products, c }) {
       {tiles.map((p, i) => (
         <div key={p ? p.id : i} className={`min-w-0 ${i === 3 ? "hidden sm:block" : ""}`}>
           <div className="aspect-square rounded-lg overflow-hidden flex items-center justify-center" style={{ background: c.surfaceHover, border: `1px solid ${c.border}` }}>
-            {p ? <img src={toProxiedUrl(p.image_url)} alt={p.name || ""} loading="lazy" draggable={false} className="w-full h-full object-cover" />
+            {p ? <ShopThumb src={p.image_url} width={320} alt={p.name || ""} draggable={false} className="w-full h-full object-cover" />
                : <ImageIcon size={16} style={{ color: c.textFaint }} />}
           </div>
           {p ? (
