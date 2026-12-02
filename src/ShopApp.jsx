@@ -10,7 +10,11 @@ import React, { useState, useEffect, useMemo, Suspense, lazy } from "react";
 import { Sun, Moon, Download, Share } from "lucide-react";
 import { supabase, setStaySignedInPreference, clearAllAuthStorage } from "./supabaseClient";
 
-const ShopPage = lazy(() => import("./Shop.jsx"));
+// Start downloading the shop right away, in parallel with the sign-in check,
+// instead of waiting for it before the first request goes out.
+const loadShop = () => import("./Shop.jsx");
+loadShop();
+const ShopPage = lazy(loadShop);
 
 // Same key and dark/light values as App.jsx's THEME_KEY / THEMES (gold
 // accent), so the shop looks like the rest of Matchday and a theme chosen

@@ -1,34 +1,28 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, Suspense, lazy } from "react";
 import { supabase } from "./supabaseClient";
 import { logActivity } from "./activityLog";
 import { compressImage } from "./utils/imageCompress";
 import { toProxiedUrl } from "./utils/mediaUrl";
-import { uploadToR2 } from "./utils/r2Upload";
 import { ShopHeroBanner } from "./ShopHeroBanner.jsx";
 import ProductReviews, { StarRow } from "./ShopReviews.jsx";
-import BackgroundRemover from "./BackgroundRemover.jsx";
-import { MessageCustomerButton, MessageTemplatesPanel, parseTemplates } from "./ShopMessages.jsx";
-import { ReturnStatus, RequestReturn, ReturnAdminPanel, RETURNABLE_STATUSES, latestReturn, returnIsOpen } from "./ShopReturns.jsx";
-import { TeamPanel, ActivityLogPanel } from "./ShopTeam.jsx";
-import AdminSales from "./ShopSales.jsx";
-import OrderNotes from "./ShopOrderNotes.jsx";
-import { QuoteRequestForm, QuotesPanel, QuoteLookup } from "./ShopQuotes.jsx";
-import CatalogueFeedPanel from "./ShopCatalogueFeed.jsx";
+import { parseTemplates } from "./ShopMessages.jsx";
+import { ReturnStatus, RequestReturn, RETURNABLE_STATUSES, latestReturn, returnIsOpen } from "./ShopReturns.jsx";
+import { QuoteRequestForm, QuoteLookup } from "./ShopQuotes.jsx";
 import { searchProducts, suggestWord } from "./ShopSearch.js";
 import ShopAssistant from "./ShopAssistant.jsx";
 import { TrustStrip, trustItems, parseDeliveryConfig } from "./ShopTrustStrip.jsx";
-import { ShopFooter, PoliciesPanel, parsePolicies, WishlistProvider, useWishlist, useWishlistState, HeartButton } from "./ShopFooter.jsx";
-import { useAutoDiscounts, bestAutoDiscount, AutoDiscountNudge, AutoDiscountsPanel } from "./ShopAutoDiscounts.jsx";
-import { DiscountBox, StockAlertForm, DiscountCodesPanel, StockAlertsPanel } from "./ShopPromos.jsx";
-import { GiftCardsPanel, GiftCardBox } from "./ShopGiftCards.jsx";
-import DraftOrderModal from "./ShopDraftOrder.jsx";
-import { OrderDocument, BusinessDetailsPanel, normalizeOrder, fetchPaidAt, paidAtFromHistory, parseBusiness, RECEIPT_STATUSES, NO_DOCUMENT_STATUSES } from "./ShopDocuments.jsx";
-import {
-  ArrowLeft, X, Plus, Minus, Trash2, Upload, CheckCircle2, XCircle, Clock,
-  Package, Settings2, MessageCircle, CreditCard, ShoppingCart, ShoppingBag, SlidersHorizontal,
-  Search, ClipboardList, Image as ImageIcon, Truck, LayoutGrid, ChevronUp, ChevronDown, Share2, Trophy, ChevronRight,
-  AlertTriangle, Facebook, Wand2, FileText, Heart,
-} from "lucide-react";
+import { ShopFooter, parsePolicies, WishlistProvider, useWishlistState, HeartButton } from "./ShopFooter.jsx";
+import { useAutoDiscounts, bestAutoDiscount, AutoDiscountNudge } from "./ShopAutoDiscounts.jsx";
+import { DiscountBox, StockAlertForm } from "./ShopPromos.jsx";
+import { GiftCardBox } from "./ShopGiftCards.jsx";
+import { OrderDocument, normalizeOrder, fetchPaidAt, paidAtFromHistory, parseBusiness, RECEIPT_STATUSES, NO_DOCUMENT_STATUSES } from "./ShopDocuments.jsx";
+import { ArrowLeft, X, Plus, Minus, Trash2, Upload, CheckCircle2, XCircle, Clock, Package, Settings2, MessageCircle, CreditCard, ShoppingCart, SlidersHorizontal, Search, ClipboardList, Image as ImageIcon, Truck, LayoutGrid, Share2, ChevronRight, AlertTriangle, Facebook, FileText, Heart } from "lucide-react";
+
+// Admin screens are only ever opened by staff, so they load on demand instead of
+// weighing down every shopper's first visit.
+const AdminSales = lazy(() => import("./ShopSales.jsx"));
+const AdminProducts = lazy(() => import("./ShopAdmin.jsx").then((m) => ({ default: m.AdminProducts })));
+const AdminOrders = lazy(() => import("./ShopAdmin.jsx").then((m) => ({ default: m.AdminOrders })));
 
 // ════════════════════════════════════════════════════════════════════
 // SHOP CONFIGURATION — edit these as the real store comes together.
@@ -67,17 +61,17 @@ export const SHOP_GATEWAY_ENABLED = false;
 // Set to true to show the Card tab at checkout again.
 export const SHOP_CARD_ENABLED = false;
 
-const SHOP_GOLD = "#D4A017";
-const CURRENCY_PREFIX = "R"; // South African Rand — change if selling elsewhere
-const formatMoney = (n) => `${CURRENCY_PREFIX}${Number(n).toLocaleString("en-ZA")}`;
+export const SHOP_GOLD = "#D4A017";
+export const CURRENCY_PREFIX = "R"; // South African Rand — change if selling elsewhere
+export const formatMoney = (n) => `${CURRENCY_PREFIX}${Number(n).toLocaleString("en-ZA")}`;
 
 // Options (variants), quantity prices and photos. The server re-prices every
 // order with the same rules (shop_unit_price), this only mirrors them for display.
 const activeVariants = (p) => (p?.variants || []).filter((v) => v.active);
 // A product can sit in several departments and categories (dept_ids / cat_ids,
 // filled in by loadProducts); department_id / category_id are its main ones.
-const productDepts = (p) => p.dept_ids || (p.department_id ? [p.department_id] : []);
-const productCats = (p) => p.cat_ids || (p.category_id ? [p.category_id] : []);
+export const productDepts = (p) => p.dept_ids || (p.department_id ? [p.department_id] : []);
+export const productCats = (p) => p.cat_ids || (p.category_id ? [p.category_id] : []);
 // "You may also like": other in-stock products from the same categories and
 // departments, closest match first.
 const relatedProducts = (product, products, limit = 8) => {
@@ -97,7 +91,7 @@ const unitPriceFor = (product, variantId, totalQty) => {
   if (best) unit = Math.min(unit, Number(best.unit_price));
   return unit;
 };
-const productPhotos = (p) => {
+export const productPhotos = (p) => {
   const urls = [p.image_url, ...(p.images || []).map((i) => i.url)].filter(Boolean);
   return urls.filter((u, i) => urls.indexOf(u) === i);
 };
@@ -115,22 +109,36 @@ const priceCartLines = (cart, products) => {
 };
 
 const CART_KEY = "efootball-shop-cart-v1";
+
+// The last catalogue this device saw, so the shop paints instantly on repeat
+// visits while fresh data loads in the background. Never trusted for orders:
+// prices and stock are always re-checked by the server.
+const CATALOG_KEY = "wa-shop-catalog-v1";
+function readCatalogCache(field) {
+  try { const v = JSON.parse(localStorage.getItem(CATALOG_KEY) || "null"); return v && Array.isArray(v[field]) ? v[field] : null; } catch { return null; }
+}
+function writeCatalogCache(field, value) {
+  try {
+    const cur = JSON.parse(localStorage.getItem(CATALOG_KEY) || "{}") || {};
+    localStorage.setItem(CATALOG_KEY, JSON.stringify({ ...cur, [field]: value }));
+  } catch { /* storage full or unavailable: the shop just loads as before */ }
+}
 const DELIVERY_LABELS = { collection: "Collect from us", courier: "Courier to your door", pudo: "Pudo locker", paxi: "PAXI at a PEP store" };
 // One short line describing where an order is going.
-function deliverySummary(o) {
+export function deliverySummary(o) {
   if (!o.delivery_method) return "";
   const label = DELIVERY_LABELS[o.delivery_method] || o.delivery_method;
   const a = o.delivery_address;
   const where = a ? [a.street, a.suburb, a.city, a.province, a.postal_code].filter(Boolean).join(", ") : (o.delivery_point || "");
   return where ? `${label}: ${where}` : label;
 }
-const numOrNull = (v) => (v === "" || v == null || Number.isNaN(Number(v)) ? null : Number(v));
+export const numOrNull = (v) => (v === "" || v == null || Number.isNaN(Number(v)) ? null : Number(v));
 
 // Postgres egress fix (postgres-egress-fix-plan.md Step 2) — the order
 // queries below used to select("*, shop_order_items(*)"). Narrowed to
 // exactly the fields this file reads (verified against every `o.` / `it.`
 // property access in MyOrders and AdminOrders below).
-const SHOP_ORDER_SELECT = "id, order_number, created_at, status, subtotal, buyer_username, buyer_email, checkout_method, contact_phone, delivery_note, payment_proof_path, delivery_method, delivery_address, delivery_point, delivery_fee, discount_code, discount_amount, gift_card_amount, courier_name, tracking_number, shop_order_items(id, qty, product_id, variant_id, product_name, unit_price, personalisation), shop_return_requests(id, status, reason, admin_note, created_at)";
+export const SHOP_ORDER_SELECT = "id, order_number, created_at, status, subtotal, buyer_username, buyer_email, checkout_method, contact_phone, delivery_note, payment_proof_path, delivery_method, delivery_address, delivery_point, delivery_fee, discount_code, discount_amount, gift_card_amount, courier_name, tracking_number, shop_order_items(id, qty, product_id, variant_id, product_name, unit_price, personalisation), shop_return_requests(id, status, reason, admin_note, created_at)";
 
 function waLink(phone, text) {
   const digits = (phone || "").replace(/\D/g, "");
@@ -174,7 +182,7 @@ function CardBrandsBadge({ c }) {
   return <img src="/card-brands.png" alt="Mastercard, Visa" className="h-5 w-auto object-contain" />;
 }
 
-function Spinner({ c }) {
+export function Spinner({ c }) {
   return (
     <div className="flex items-center justify-center h-40">
       <div className="w-7 h-7 rounded-full animate-spin" style={{ border: `2px solid ${c.green}`, borderTopColor: "transparent" }} />
@@ -182,7 +190,7 @@ function Spinner({ c }) {
   );
 }
 
-const STATUS_META = {
+export const STATUS_META = {
   pending_review: { label: "Pending review", icon: Clock, color: "#B8860B" },
   paid: { label: "Paid", icon: CheckCircle2, color: "#2D6A4F" },
   rejected: { label: "Rejected", icon: XCircle, color: "#C4293A" },
@@ -195,7 +203,7 @@ const STATUS_META = {
   refunded: { label: "Refunded", icon: XCircle, color: "#888" },
 };
 
-function StatusBadge({ status, c }) {
+export function StatusBadge({ status, c }) {
   const meta = STATUS_META[status] || { label: status, icon: Clock, color: c.textDim };
   const Icon = meta.icon;
   return (
@@ -244,9 +252,10 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
   // A link like weafrica.co.za/shop?quote=QT-1001 opens the customer's quote screen.
   const [quoteRef] = useState(() => { try { return (new URLSearchParams(window.location.search).get("quote") || "").slice(0, 20).toUpperCase(); } catch { return ""; } });
   const [subview, setSubview] = useState(() => (window.history.state?.shopNav ? window.history.state.shopSubview : null) || (quoteRef ? "quote" : "browse"));
-  const [products, setProducts] = useState(null);
-  const [departments, setDepartments] = useState(null);
-  const [categories, setCategories] = useState(null);
+  const [products, setProducts] = useState(() => readCatalogCache("products"));
+  const [departments, setDepartments] = useState(() => readCatalogCache("departments"));
+  const [categories, setCategories] = useState(() => readCatalogCache("categories"));
+  const [catalogFresh, setCatalogFresh] = useState(false); // true once this visit has loaded the live catalogue
   const [cart, setCart] = useState(loadCart);
   const [activeProduct, setActiveProduct] = useState(null);
   // "Customers also bought": products that real orders contain alongside this one.
@@ -444,12 +453,12 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
   // product automatically once the catalog has loaded, for anyone,
   // signed in or not. Only tried once per page load.
   useEffect(() => {
-    if (sharedLinkHandled || !initialProductId || products === null) return;
+    if (sharedLinkHandled || !initialProductId || products === null || !catalogFresh) return;
     const found = products.find((p) => String(p.id) === String(initialProductId));
     if (found) setActiveProduct(found);
     else showToast("That product link isn't available anymore.");
     setSharedLinkHandled(true);
-  }, [initialProductId, products, sharedLinkHandled]);
+  }, [initialProductId, products, sharedLinkHandled, catalogFresh]);
 
   // Same idea as the shared-link effect above, but for a plain refresh: the
   // subview itself is restored synchronously from history state (see the
@@ -458,14 +467,14 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
   // arrives. Skipped whenever a shared-link product is already being
   // handled, so the two don't race each other.
   useEffect(() => {
-    if (restoredProductHandled || initialProductId || products === null) return;
+    if (restoredProductHandled || initialProductId || products === null || !catalogFresh) return;
     const restoredId = window.history.state?.shopNav ? window.history.state.shopProductId : null;
     if (restoredId) {
       const found = products.find((p) => String(p.id) === String(restoredId));
       if (found) setActiveProduct(found);
     }
     setRestoredProductHandled(true);
-  }, [initialProductId, products, restoredProductHandled]);
+  }, [initialProductId, products, restoredProductHandled, catalogFresh]);
 
   // Anyone can share a link straight to a product — no sign-in or admin
   // access required to generate or open one.
@@ -509,14 +518,15 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
     (bndl.data || []).forEach((r) => { if (!bundles.has(r.bundle_id)) bundles.set(r.bundle_id, []); bundles.get(r.bundle_id).push(r); });
     const bundleOf = (id) => (bundles.get(id) || []).filter((r) => byId.has(r.product_id)).map((r) => ({ product_id: r.product_id, qty: r.qty, name: byId.get(r.product_id).name, stock: byId.get(r.product_id).stock_qty }));
     const bundleStock = (items) => items.reduce((m, it) => Math.min(m, Math.floor((it.stock || 0) / it.qty)), Infinity);
-    setProducts((prod.data || []).map((p) => ({ ...p, ...(bundles.has(p.id) ? (() => { const items = bundleOf(p.id); return { bundle: items, stock_qty: items.length ? bundleStock(items) : 0 }; })() : {}), dept_ids: union(gd.get(p.id), p.department_id), cat_ids: union(gc.get(p.id), p.category_id), variants: gv.get(p.id) || [], breaks: gb.get(p.id) || [], images: gi.get(p.id) || [],
-      rating_avg: Number(rs.get(p.id)?.rating_avg || 0), rating_count: rs.get(p.id)?.rating_count || 0 })));
+    const fresh = (prod.data || []).map((p) => ({ ...p, ...(bundles.has(p.id) ? (() => { const items = bundleOf(p.id); return { bundle: items, stock_qty: items.length ? bundleStock(items) : 0 }; })() : {}), dept_ids: union(gd.get(p.id), p.department_id), cat_ids: union(gc.get(p.id), p.category_id), variants: gv.get(p.id) || [], breaks: gb.get(p.id) || [], images: gi.get(p.id) || [],
+      rating_avg: Number(rs.get(p.id)?.rating_avg || 0), rating_count: rs.get(p.id)?.rating_count || 0 }));
+    setProducts(fresh); setCatalogFresh(true); writeCatalogCache("products", fresh);
   };
   useEffect(() => { loadProducts(); }, []);
 
   const loadDepartments = async () => {
     const { data, error } = await supabase.from("shop_departments").select("id, name, position").order("position", { ascending: true });
-    if (!error) setDepartments(data || []);
+    if (!error) { setDepartments(data || []); writeCatalogCache("departments", data || []); }
   };
   useEffect(() => { loadDepartments(); }, []);
 
@@ -527,7 +537,7 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
     const { data, error } = await supabase.from("shop_categories")
       .select("id, name, position, department_id, parent_category_id")
       .order("position", { ascending: true });
-    if (!error) setCategories(data || []);
+    if (!error) { setCategories(data || []); writeCatalogCache("categories", data || []); }
   };
   useEffect(() => { loadCategories(); }, []);
 
@@ -719,14 +729,14 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
       {subview === "my-orders" && <MyOrders orders={myOrders} business={business} eftDetails={eftDetails} onChanged={loadMyOrders} onBuyAgain={buyAgain} c={c} />}
 
       {subview === "admin-products" && isAdmin && (
-        <AdminProducts products={products} departments={departments || []} categories={categories || []} onReload={loadProducts} onReloadDepartments={loadDepartments} onReloadCategories={loadCategories} showToast={showToast} onOpenOrders={() => setSubview("admin-orders")} onOpenSales={() => setSubview("admin-sales")} requestConfirm={requestConfirm} c={c} />
+        <Suspense fallback={<Spinner c={c} />}><AdminProducts products={products} departments={departments || []} categories={categories || []} onReload={loadProducts} onReloadDepartments={loadDepartments} onReloadCategories={loadCategories} showToast={showToast} onOpenOrders={() => setSubview("admin-orders")} onOpenSales={() => setSubview("admin-sales")} requestConfirm={requestConfirm} c={c} /></Suspense>
       )}
       {subview === "admin-sales" && isTeam && (
-        <AdminSales products={products || []} departments={departments || []} isAdmin={isAdmin} onOpenOrders={() => setSubview("admin-orders")} onOpenProducts={() => setSubview("admin-products")} showToast={showToast} c={c} />
+        <Suspense fallback={<Spinner c={c} />}><AdminSales products={products || []} departments={departments || []} isAdmin={isAdmin} onOpenOrders={() => setSubview("admin-orders")} onOpenProducts={() => setSubview("admin-products")} showToast={showToast} c={c} /></Suspense>
       )}
 
       {subview === "admin-orders" && isTeam && (
-        <AdminOrders session={session} products={products || []} showToast={showToast} onReloadProducts={loadProducts} onOpenProducts={() => setSubview("admin-products")} onOpenSales={() => setSubview("admin-sales")} eftDetails={eftDetails} onEftSaved={loadSettings} business={business} policies={policies} templates={msgTemplates} isAdmin={isAdmin} c={c} />
+        <Suspense fallback={<Spinner c={c} />}><AdminOrders session={session} products={products || []} showToast={showToast} onReloadProducts={loadProducts} onOpenProducts={() => setSubview("admin-products")} onOpenSales={() => setSubview("admin-sales")} eftDetails={eftDetails} onEftSaved={loadSettings} business={business} policies={policies} templates={msgTemplates} isAdmin={isAdmin} c={c} /></Suspense>
       )}
 
       {activeProduct && (
@@ -775,10 +785,10 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
 // parent_category_id points at another category, or is null at the top
 // level. No depth is special-cased; these helpers just walk the flat
 // array however far the tree actually goes.
-function categoryChildren(categories, parentId) {
+export function categoryChildren(categories, parentId) {
   return categories.filter((cat) => (cat.parent_category_id || null) === parentId).sort((a, b) => a.position - b.position);
 }
-function categoryDescendantIds(categories, catId) {
+export function categoryDescendantIds(categories, catId) {
   const result = [];
   const stack = categoryChildren(categories, catId);
   while (stack.length) {
@@ -788,7 +798,7 @@ function categoryDescendantIds(categories, catId) {
   }
   return result;
 }
-function categoryPathName(categories, catId) {
+export function categoryPathName(categories, catId) {
   const byId = new Map(categories.map((cat) => [cat.id, cat]));
   const parts = [];
   let cur = byId.get(catId);
@@ -797,7 +807,7 @@ function categoryPathName(categories, catId) {
 }
 // Depth-first flatten of a department's category tree, each entry tagged
 // with its depth — used to render an indented <select> in the product form.
-function flattenCategoryTree(categories, parentId = null, depth = 0) {
+export function flattenCategoryTree(categories, parentId = null, depth = 0) {
   return categoryChildren(categories, parentId).flatMap((cat) => [{ ...cat, depth }, ...flattenCategoryTree(categories, cat.id, depth + 1)]);
 }
 
@@ -1152,7 +1162,7 @@ function DepartmentStrip({ groups, onSelect, deptNum, c }) {
           return (
             <button key={dept.id} onClick={() => onSelect(dept.id)} className="shrink-0 w-[104px] text-left snap-start" aria-label={`${dept.name}, ${items.length} items`}>
               <span className="block w-[104px] h-[104px] rounded-2xl overflow-hidden relative" style={{ background: tint }}>
-                {photo && <img src={toProxiedUrl(photo)} alt="" loading="lazy" className="w-full h-full object-cover" />}
+                {photo && <img src={toProxiedUrl(photo)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />}
               </span>
               <span className="block font-body text-[13px] font-semibold leading-tight mt-2 line-clamp-2" style={{ color: c.text }}>{dept.name}</span>
               <span className="block font-body text-xs mt-0.5" style={{ color: c.textFaint }}>{items.length} item{items.length === 1 ? "" : "s"}</span>
@@ -1165,7 +1175,7 @@ function DepartmentStrip({ groups, onSelect, deptNum, c }) {
 }
 
 // "Hoodie, School ,winter" -> ["hoodie", "school", "winter"] (lowercase, no repeats, at most 10).
-const parseTags = (text) => [...new Set(String(text || "").split(",").map((t) => t.trim().toLowerCase().slice(0, 24)).filter(Boolean))].slice(0, 10);
+export const parseTags = (text) => [...new Set(String(text || "").split(",").map((t) => t.trim().toLowerCase().slice(0, 24)).filter(Boolean))].slice(0, 10);
 
 // Percentage off when a product has a higher "was" price, otherwise 0.
 const dealPercent = (p) => {
@@ -1185,7 +1195,7 @@ function NewArrivals({ products, onOpen, onQuickAdd, title = "New arrivals", c }
             <div key={p.id} role="button" tabIndex={0} onClick={() => onOpen(p)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onOpen(p)}
               className="shrink-0 w-[150px] snap-start rounded-xl overflow-hidden border cursor-pointer" style={{ background: c.surface, borderColor: c.border }}>
               <div className="aspect-square relative" style={{ background: c.surfaceHover }}>
-                {p.image_url && <img src={toProxiedUrl(p.image_url)} alt={p.name} loading="lazy" className="w-full h-full object-cover" />}
+                {p.image_url && <img src={toProxiedUrl(p.image_url)} alt={p.name} loading="lazy" decoding="async" className="w-full h-full object-cover" />}
                 {dealPercent(p) > 0 && (
                   <span className="absolute top-2 left-2 font-body text-[11px] font-extrabold px-2 py-0.5 rounded-md" style={{ background: "#C4293A", color: "#fff" }} data-testid="deal-badge">-{dealPercent(p)}%</span>
                 )}
@@ -1314,7 +1324,7 @@ function DeptTileCollage({ photos }) {
   if (photos.length === 2) {
     return (
       <div className="absolute inset-0 grid grid-cols-2 gap-[1.5px]">
-        {photos.map((src, i) => <img key={i} src={src} alt="" loading="lazy" className="w-full h-full object-cover" />)}
+        {photos.map((src, i) => <img key={i} src={src} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />)}
       </div>
     );
   }
@@ -1322,14 +1332,14 @@ function DeptTileCollage({ photos }) {
     return (
       <div className="absolute inset-0 grid grid-cols-2 grid-rows-2 gap-[1.5px]">
         <img src={photos[0]} alt="" loading="lazy" className="w-full h-full object-cover row-span-2" />
-        <img src={photos[1]} alt="" loading="lazy" className="w-full h-full object-cover" />
-        <img src={photos[2]} alt="" loading="lazy" className="w-full h-full object-cover" />
+        <img src={photos[1]} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+        <img src={photos[2]} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
       </div>
     );
   }
   return (
     <div className="absolute inset-0 grid grid-cols-2 grid-rows-2 gap-[1.5px]">
-      {photos.map((src, i) => <img key={i} src={src} alt="" loading="lazy" className="w-full h-full object-cover" />)}
+      {photos.map((src, i) => <img key={i} src={src} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />)}
     </div>
   );
 }
@@ -1395,7 +1405,7 @@ function ProductGrid({ products, loading, onOpen, onQuickAdd, c }) {
             onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onOpen(p)}
             className="text-left rounded-xl overflow-hidden border cursor-pointer" style={{ background: c.surface, borderColor: c.border, opacity: p.active ? 1 : 0.5 }}>
             <div className="aspect-square relative flex items-center justify-center" style={{ background: c.surfaceHover }}>
-              {p.image_url ? <img src={toProxiedUrl(p.image_url)} alt={p.name} loading="lazy" className="w-full h-full object-cover" /> : <ImageIcon size={28} style={{ color: c.textFaint }} />}
+              {p.image_url ? <img src={toProxiedUrl(p.image_url)} alt={p.name} loading="lazy" decoding="async" className="w-full h-full object-cover" /> : <ImageIcon size={28} style={{ color: c.textFaint }} />}
               <HeartButton productId={p.id} name={p.name} className="absolute top-2 right-2" size={15} c={c} />
               {canQuickAdd && (
                 <button onClick={(e) => { e.stopPropagation(); onQuickAdd(p); }} aria-label={`Add ${p.name} to cart`}
@@ -1457,7 +1467,7 @@ function ProductModal({ product, related = [], alsoBought = [], onOpenRelated, o
           <div className="flex gap-2 px-4 pt-3 overflow-x-auto" data-testid="gallery">
             {photos.map((u, i) => (
               <button key={u} onClick={() => setPhotoIdx(i)} aria-label={`Photo ${i + 1}`} className="w-14 h-14 rounded-lg overflow-hidden shrink-0 border-2" style={{ borderColor: i === photoIdx ? SHOP_GOLD : "transparent" }}>
-                <img src={toProxiedUrl(u)} alt="" loading="lazy" className="w-full h-full object-cover" />
+                <img src={toProxiedUrl(u)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
               </button>
             ))}
           </div>
@@ -1565,7 +1575,7 @@ function ProductModal({ product, related = [], alsoBought = [], onOpenRelated, o
                 {list.map((r) => (
                   <button key={r.id} onClick={() => onOpenRelated && onOpenRelated(r)} className="shrink-0 w-[110px] text-left" aria-label={`${r.name}, ${formatMoney(r.price)}`}>
                     <span className="block w-[110px] h-[110px] rounded-xl overflow-hidden" style={{ background: c.surfaceHover }}>
-                      {r.image_url ? <img src={toProxiedUrl(r.image_url)} alt="" loading="lazy" className="w-full h-full object-cover" /> : <span className="w-full h-full flex items-center justify-center"><ImageIcon size={22} style={{ color: c.textFaint }} /></span>}
+                      {r.image_url ? <img src={toProxiedUrl(r.image_url)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" /> : <span className="w-full h-full flex items-center justify-center"><ImageIcon size={22} style={{ color: c.textFaint }} /></span>}
                     </span>
                     <span className="block font-body text-xs leading-tight mt-1.5 line-clamp-2" style={{ color: c.text }}>{r.name}</span>
                     <span className="block font-mono text-xs font-bold mt-0.5" style={{ color: SHOP_GOLD }}>{formatMoney(r.price)}</span>
@@ -1607,7 +1617,7 @@ function CartView({ cart, onUpdateQty, onRemove, onCheckout, onContinue, c }) {
             {cart.map((it) => (
               <div key={it.key} className="flex items-center gap-3 rounded-xl p-2.5 border" style={{ background: c.surface, borderColor: c.border }}>
                 <div className="w-12 h-12 rounded-lg overflow-hidden flex items-center justify-center shrink-0" style={{ background: c.surfaceHover }}>
-                  {it.image_url ? <img src={toProxiedUrl(it.image_url)} alt="" loading="lazy" className="w-full h-full object-cover" /> : <ImageIcon size={16} style={{ color: c.textFaint }} />}
+                  {it.image_url ? <img src={toProxiedUrl(it.image_url)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" /> : <ImageIcon size={16} style={{ color: c.textFaint }} />}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="font-body text-xs font-semibold truncate">{it.name}</div>
@@ -1988,7 +1998,7 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
 
 // Invoice / receipt buttons for an order. Nothing is owed or paid on rejected,
 // cancelled or refunded orders, so they get none; a receipt needs a paid order.
-function DocButtons({ status, onOpen, packing = false, hasLabel = false, c }) {
+export function DocButtons({ status, onOpen, packing = false, hasLabel = false, c }) {
   if (NO_DOCUMENT_STATUSES.includes(status)) return null;
   const btn = { background: c.surfaceHover, color: c.text };
   return (
@@ -2176,1156 +2186,3 @@ function MyOrders({ orders, business, eftDetails, onChanged, onBuyAgain, c }) {
 // ════════════════════════════════════════════════════════════════════
 // ADMIN — PRODUCTS
 // ════════════════════════════════════════════════════════════════════
-
-// The category saved in the legacy single column: prefer one inside the main department.
-function mainCategory(catIds, mainDeptId, categories) {
-  const inMain = catIds.find((id) => categories.find((cat) => cat.id === id)?.department_id === mainDeptId);
-  return inMain || catIds[0] || null;
-}
-
-// Stock health for the admin inventory filter. Pre-orders and price-on-request
-// items are never "low". Products with options are judged per option.
-export const LOW_STOCK_AT = 5;
-export function stockStatus(p, at = LOW_STOCK_AT) {
-  if (!p || p.preorder || p.quote_only) return { level: "ok", detail: "" };
-  const vs = (p.variants || []).filter((v) => v.active !== false);
-  const units = vs.length ? vs.map((v) => ({ label: v.name, qty: Number(v.stock_qty) || 0 })) : [{ label: "", qty: Number(p.stock_qty) || 0 }];
-  const out = units.every((u) => u.qty <= 0);
-  const lowUnits = units.filter((u) => u.qty <= at);
-  if (out) return { level: "out", detail: "Out of stock" };
-  if (!lowUnits.length) return { level: "ok", detail: "" };
-  return { level: "low", detail: vs.length ? lowUnits.map((u) => `${u.label} ${u.qty}`).join(", ") : `Only ${lowUnits[0].qty} left` };
-}
-
-function AdminProducts({ products, departments, categories, onReload, onReloadDepartments, onReloadCategories, showToast, onOpenOrders, onOpenSales, requestConfirm, c }) {
-  const [editing, setEditing] = useState(null); // product being edited, or {} for new
-  const [managingDepts, setManagingDepts] = useState(false);
-  const [query, setQuery] = useState("");
-  const [stockFilter, setStockFilter] = useState("all"); // all | low | out
-
-  if (products === null) return <Spinner c={c} />;
-  const q = query.trim().toLowerCase();
-  const statusOf = new Map(products.map((p) => [p.id, stockStatus(p)]));
-  const lowCount = products.filter((p) => statusOf.get(p.id).level === "low").length;
-  const outCount = products.filter((p) => statusOf.get(p.id).level === "out").length;
-  const bySearch = q ? products.filter((p) => [p.name, p.sku, p.barcode].some((v) => (v || "").toLowerCase().includes(q))) : products;
-  const filtered = stockFilter === "all" ? bySearch : bySearch.filter((p) => statusOf.get(p.id).level === stockFilter || (stockFilter === "low" && statusOf.get(p.id).level === "out"));
-  const deptById = new Map(departments.map((d) => [d.id, d]));
-  const catById = new Map(categories.map((cat) => [cat.id, cat]));
-
-  const saveProduct = async (form, rawFile, extras = {}) => {
-    let image_url = editing?.image_url || null;
-    if (rawFile) {
-      // A photo cut out by the background remover is a PNG with transparency:
-      // keep it PNG, a JPEG would turn the clear areas black.
-      const file = await compressImage(rawFile, { maxDimension: 1000, quality: 0.85, mimeType: rawFile.name.startsWith("nobg-") ? "image/png" : "image/jpeg" });
-      const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
-      const path = `${Date.now()}.${ext}`;
-      let publicUrl;
-      try {
-        publicUrl = await uploadToR2("shop-photos", path, file);
-      } catch (err) {
-        showToast(`Couldn't upload image: ${err.message}`);
-        return false;
-      }
-      image_url = publicUrl;
-    }
-    const hasVariants = (extras.variants || []).length > 0;
-    const payload = { name: form.name, description: form.description || null, price: Number(form.price) || 0, compare_at_price: numOrNull(form.compare_at_price), facebook_url: /^https:\/\//i.test((form.facebook_url || "").trim()) ? form.facebook_url.trim() : null, ...(hasVariants ? {} : { stock_qty: Number(form.stock_qty) || 0 }), active: form.active, image_url, department_id: (extras.departmentIds || [])[0] || null, category_id: mainCategory(extras.categoryIds || [], (extras.departmentIds || [])[0], categories),
-      exclude_from_catalogue: !!form.exclude_from_catalogue || !!form.quote_only, quote_only: !!form.quote_only, tags: parseTags(form.tags), sku: (form.sku || "").trim() || null, preorder: !!form.preorder, preorder_note: form.preorder ? ((form.preorder_note || "").trim() || null) : null, barcode: (form.barcode || "").trim() || null,
-      personalisable: !!form.personalisable, personalise_label: form.personalisable ? ((form.personalise_label || "").trim() || null) : null,
-      weight_kg: numOrNull(form.weight_kg), length_cm: numOrNull(form.length_cm), width_cm: numOrNull(form.width_cm), height_cm: numOrNull(form.height_cm) };
-    let productId = editing?.id;
-    let error;
-    if (productId) {
-      ({ error } = await supabase.from("shop_products").update(payload).eq("id", productId));
-    } else {
-      const res = await supabase.from("shop_products").insert(hasVariants ? { ...payload, stock_qty: 0 } : payload).select("id").single();
-      error = res.error; productId = res.data?.id;
-    }
-    if (error) { showToast(/shop_products_sku_uniq/.test(error.message) ? "That SKU is already used by another product." : `Couldn't save product: ${error.message}`); return false; }
-
-    // Every department and category the product is listed under.
-    const deptRows = (extras.departmentIds || []).map((id) => ({ product_id: productId, department_id: id }));
-    const catRows = (extras.categoryIds || []).map((id) => ({ product_id: productId, category_id: id }));
-    for (const [table, rows] of [["shop_product_departments", deptRows], ["shop_product_categories", catRows]]) {
-      const { error: e1 } = await supabase.from(table).delete().eq("product_id", productId);
-      if (e1) { showToast(`Product saved, but updating where it is listed failed: ${e1.message}`); return false; }
-      if (rows.length) {
-        const { error: e2 } = await supabase.from(table).insert(rows);
-        if (e2) { showToast(`Product saved, but updating where it is listed failed: ${e2.message}`); return false; }
-      }
-    }
-
-    // Options, quantity prices and extra photos.
-    const fail = (what, e) => { showToast(`Product saved, but ${what} failed: ${e.message}`); return false; };
-    const keepVar = (extras.variants || []).filter((v) => v.id).map((v) => v.id);
-    const oldVar = (editing?.variants || []).map((v) => v.id).filter((id) => !keepVar.includes(id));
-    if (oldVar.length) { const { error: e } = await supabase.from("shop_product_variants").delete().in("id", oldVar); if (e) return fail("removing options", e); }
-    let pos = 0;
-    for (const v of extras.variants || []) {
-      const row = { product_id: productId, name: v.name.trim(), price: numOrNull(v.price), stock_qty: Math.max(0, Number(v.stock_qty) || 0), active: v.active !== false, position: pos++ };
-      const { error: e } = v.id ? await supabase.from("shop_product_variants").update(row).eq("id", v.id) : await supabase.from("shop_product_variants").insert(row);
-      if (e) return fail("saving options", e);
-    }
-    if (editing?.id) { const { error: e } = await supabase.from("shop_price_breaks").delete().eq("product_id", productId); if (e) return fail("quantity prices", e); }
-    const breakRows = (extras.breaks || []).filter((b) => Number(b.min_qty) >= 2 && b.unit_price !== "" && b.unit_price != null)
-      .map((b) => ({ product_id: productId, min_qty: Math.floor(Number(b.min_qty)), unit_price: Number(b.unit_price) }));
-    if (breakRows.length) { const { error: e } = await supabase.from("shop_price_breaks").insert(breakRows); if (e) return fail("quantity prices", e); }
-    if (extras.bundle) {
-      if (editing?.id || extras.bundle.length) { const { error: e } = await supabase.from("shop_bundle_items").delete().eq("bundle_id", productId); if (e) return fail("bundle contents", e); }
-      const seen = new Set();
-      const rows = extras.bundle.filter((b) => b.product_id !== productId && !seen.has(b.product_id) && seen.add(b.product_id))
-        .map((b) => ({ bundle_id: productId, product_id: b.product_id, qty: Math.min(99, Math.floor(Number(b.qty))) }));
-      if (rows.length) { const { error: e } = await supabase.from("shop_bundle_items").insert(rows); if (e) return fail("bundle contents", e); }
-    }
-    const keepImg = (extras.keptImages || []).map((i) => i.id);
-    const oldImg = (editing?.images || []).map((i) => i.id).filter((id) => !keepImg.includes(id));
-    if (oldImg.length) { const { error: e } = await supabase.from("shop_product_images").delete().in("id", oldImg); if (e) return fail("removing photos", e); }
-    let ipos = keepImg.length;
-    // One bad photo must not stop the rest: each gets a second attempt, and the
-    // ones that still fail are reported together after the others are saved.
-    const failedPhotos = [];
-    let lastPhotoError = "";
-    for (const raw of extras.newImages || []) {
-      let saved = false;
-      for (let attempt = 0; attempt < 2 && !saved; attempt++) {
-        try {
-          const isPng = (raw.name || "").startsWith("nobg-");
-          const file2 = await compressImage(raw, { maxDimension: 1000, quality: 0.85, mimeType: isPng ? "image/png" : "image/jpeg" });
-          const ext2 = (file2.name.split(".").pop() || "jpg").toLowerCase();
-          const url = await uploadToR2("shop-photos", `${Date.now()}-${ipos}-${attempt}.${ext2}`, file2);
-          const { error: e } = await supabase.from("shop_product_images").insert({ product_id: productId, url, position: ipos });
-          if (e) throw e;
-          ipos++; saved = true;
-        } catch (err) { lastPhotoError = err.message || String(err); }
-      }
-      if (!saved) failedPhotos.push(raw.name || "photo");
-    }
-    if (failedPhotos.length) {
-      showToast(`Product saved, but ${failedPhotos.length} extra photo${failedPhotos.length > 1 ? "s" : ""} didn't upload (${lastPhotoError}). Open the product and add ${failedPhotos.length > 1 ? "them" : "it"} again.`);
-      await onReload();
-      return false;
-    }
-    showToast(editing?.id ? "Product updated." : "Product added.");
-    await onReload();
-    return true;
-  };
-
-  const deleteProduct = (product) => {
-    requestConfirm([
-      `Delete "${product.name}"? This can't be undone.`,
-      `Are you sure? It will be permanently removed from the shop.`,
-      `Final check — click to permanently delete "${product.name}".`,
-    ], async () => {
-      const { error } = await supabase.from("shop_products").delete().eq("id", product.id);
-      if (error) { showToast(`Couldn't delete: ${error.message}`); return; }
-      showToast("Product deleted.");
-      await onReload();
-    });
-  };
-
-  if (managingDepts) {
-    return <AdminDepartments departments={departments} categories={categories} products={products} onReload={onReloadDepartments} onReloadCategories={onReloadCategories} showToast={showToast} requestConfirm={requestConfirm} onBack={() => setManagingDepts(false)} c={c} />;
-  }
-
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-5">
-        <div className="flex items-center gap-2">
-          <Package size={20} style={{ color: SHOP_GOLD }} />
-          <h1 className="text-2xl font-extrabold uppercase tracking-tight leading-none">Products</h1>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <button onClick={() => setManagingDepts(true)} className="font-body text-xs font-semibold px-3 py-1.5 rounded-full flex items-center gap-1.5" style={{ background: c.surface, color: c.textDim }}>
-            <LayoutGrid size={12} /> Departments
-          </button>
-          <button onClick={onOpenOrders} className="font-body text-xs font-semibold px-3 py-1.5 rounded-full" style={{ background: c.surface, color: c.textDim }}>Orders</button>
-          <button onClick={onOpenSales} className="font-body text-xs font-semibold px-3 py-1.5 rounded-full" style={{ background: c.surface, color: c.textDim }}>Sales</button>
-        </div>
-      </div>
-
-      <div className="relative mb-3">
-        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: c.textFaint }} />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search products, SKU or barcode..."
-          className="w-full border rounded-lg pl-9 pr-4 py-2.5 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-      </div>
-
-      <div className="flex gap-1.5 mb-3 overflow-x-auto no-scrollbar" data-testid="stock-filters">
-        {[["all", `All (${products.length})`], ["low", `Low or out (${lowCount + outCount})`], ["out", `Out of stock (${outCount})`]].map(([key, label]) => (
-          <button key={key} onClick={() => setStockFilter(key)} aria-pressed={stockFilter === key} data-testid={`stock-filter-${key}`}
-            className="font-body text-xs font-semibold px-3 py-1.5 rounded-full shrink-0"
-            style={stockFilter === key ? { background: c.text, color: c.bg } : { background: c.surface, color: c.textDim, border: `1px solid ${c.border}` }}>{label}</button>
-        ))}
-      </div>
-
-      <button onClick={() => setEditing({})} className="w-full mb-4 font-body text-sm font-semibold py-2.5 rounded-full flex items-center justify-center gap-1.5" style={{ background: SHOP_GOLD, color: "#1a1200" }}>
-        <Plus size={15} /> Add product
-      </button>
-
-      <CatalogueFeedPanel products={products} photosOf={productPhotos} showToast={showToast} c={c} />
-
-      <div className="space-y-1.5">
-        {filtered.map((p) => (
-          <div key={p.id} className="flex items-center gap-2.5 rounded-xl p-2.5 border" style={{ background: c.surface, borderColor: c.border }}>
-            <div className="w-10 h-10 rounded-lg overflow-hidden flex items-center justify-center shrink-0" style={{ background: c.surfaceHover }}>
-              {p.image_url ? <img src={toProxiedUrl(p.image_url)} alt="" className="w-full h-full object-cover" /> : <ImageIcon size={14} style={{ color: c.textFaint }} />}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="font-body text-xs font-semibold truncate">{p.name}</div>
-              <div className="font-mono text-[10px]" style={{ color: c.textDim }}>
-                {statusOf.get(p.id).level !== "ok" && <span className="font-semibold mr-1" style={{ color: c.red }} data-testid="stock-flag">{statusOf.get(p.id).level === "out" ? "OUT" : "LOW"}{statusOf.get(p.id).level === "low" ? ` (${statusOf.get(p.id).detail})` : ""} ·</span>}{p.quote_only ? "Price on request" : p.preorder ? `${formatMoney(p.price)} · pre-order` : `${formatMoney(p.price)} · ${p.stock_qty} in stock`} {!p.active && "· hidden"}{p.exclude_from_catalogue && " · not on Facebook"}
-                {(() => {
-                  const ds = productDepts(p).filter((id) => deptById.has(id));
-                  const cs = productCats(p).filter((id) => catById.has(id));
-                  return <>
-                    {ds.length > 0 && ` · ${deptById.get(ds[0]).name}${ds.length > 1 ? ` +${ds.length - 1}` : ""}`}
-                    {cs.length > 0 && ` › ${categoryPathName(categories, cs[0])}${cs.length > 1 ? ` +${cs.length - 1}` : ""}`}
-                  </>;
-                })()}
-              </div>
-            </div>
-            <button onClick={() => setEditing(p)} className="font-body text-[11px] font-semibold px-2.5 py-1.5 rounded-full shrink-0" style={{ background: c.surfaceHover, color: c.text }}>Edit</button>
-            <button onClick={() => deleteProduct(p)} className="w-7 h-7 flex items-center justify-center rounded-full shrink-0" style={{ color: c.red }}><Trash2 size={13} /></button>
-          </div>
-        ))}
-      </div>
-
-      {editing && <ProductFormModal product={editing} allProducts={products} departments={departments} categories={categories} onClose={() => setEditing(null)} onSave={saveProduct} c={c} />}
-    </div>
-  );
-}
-
-function ProductFormModal({ product, allProducts = [], departments, categories, onClose, onSave, c }) {
-  const [name, setName] = useState(product.name || "");
-  const [description, setDescription] = useState(product.description || "");
-  const [price, setPrice] = useState(product.price ?? "");
-  const [stockQty, setStockQty] = useState(product.stock_qty ?? 0);
-  const [active, setActive] = useState(product.active ?? true);
-  const [deptIds, setDeptIds] = useState(productDepts(product));
-  const [catIds, setCatIds] = useState(productCats(product));
-  const [removerSource, setRemoverSource] = useState(null); // { kind: "main" | number (index in newImages), source }
-  const [excludeCatalogue, setExcludeCatalogue] = useState(!!product.exclude_from_catalogue);
-  const [quoteOnly, setQuoteOnly] = useState(!!product.quote_only);
-  const [personalisable, setPersonalisable] = useState(!!product.personalisable);
-  const [personaliseLabel, setPersonaliseLabel] = useState(product.personalise_label ?? "");
-  const [tagsText, setTagsText] = useState((product.tags || []).join(", "));
-  const [bundle, setBundle] = useState((product.bundle || []).map((b) => ({ product_id: b.product_id, qty: b.qty })));
-  const bundleChoices = allProducts.filter((p) => p.id !== product.id && !(p.bundle || []).length && !(p.variants || []).length);
-  const [preorder, setPreorder] = useState(!!product.preorder);
-  const [preorderNote, setPreorderNote] = useState(product.preorder_note || "");
-  const [skuText, setSkuText] = useState(product.sku || "");
-  const [barcodeText, setBarcodeText] = useState(product.barcode || "");
-  const [weightKg, setWeightKg] = useState(product.weight_kg ?? "");
-  const [lengthCm, setLengthCm] = useState(product.length_cm ?? "");
-  const [widthCm, setWidthCm] = useState(product.width_cm ?? "");
-  const [heightCm, setHeightCm] = useState(product.height_cm ?? "");
-  const [file, setFile] = useState(null);
-  const [saving, setSaving] = useState(false);
-  const [compareAt, setCompareAt] = useState(product.compare_at_price ?? "");
-  const [facebookUrl, setFacebookUrl] = useState(product.facebook_url || "");
-  const [variants, setVariants] = useState((product.variants || []).map((v) => ({ id: v.id, name: v.name, price: v.price ?? "", stock_qty: v.stock_qty, active: v.active })));
-  const [breaks, setBreaks] = useState((product.breaks || []).map((b) => ({ min_qty: b.min_qty, unit_price: b.unit_price })));
-  const [keptImages, setKeptImages] = useState(product.images || []);
-  const [newImages, setNewImages] = useState([]);
-  const setVar = (i, patch) => setVariants((vs) => vs.map((v, j) => j === i ? { ...v, ...patch } : v));
-  const setBrk = (i, patch) => setBreaks((bs) => bs.map((b, j) => j === i ? { ...b, ...patch } : b));
-  const hasVariants = variants.length > 0;
-  const varStockTotal = variants.filter((v) => v.active).reduce((n, v) => n + (Number(v.stock_qty) || 0), 0);
-  const inputCls = "w-full border rounded-lg px-2.5 py-2 font-body text-sm outline-none";
-  const inputStyle = { background: c.surface, borderColor: c.border, color: c.text };
-
-  // Categories belong to a department. A product can be in several
-  // departments, and in categories of each; un-ticking a department drops
-  // the categories that belonged to it. Each department's category tree is
-  // flattened with indentation (it can go arbitrarily deep).
-  const toggleDept = (id) => setDeptIds((ids) => {
-    if (!ids.includes(id)) return [...ids, id];
-    setCatIds((cs) => cs.filter((cid) => categories.find((cat) => cat.id === cid)?.department_id !== id));
-    return ids.filter((d) => d !== id);
-  });
-  const toggleCat = (id) => setCatIds((cs) => (cs.includes(id) ? cs.filter((x) => x !== id) : [...cs, id]));
-
-  const submit = async () => {
-    if (!name.trim() || (!price && !quoteOnly)) return;
-    if (variants.some((v) => !v.name.trim())) return;
-    setSaving(true);
-    const ok = await onSave({ name: name.trim(), description, price, compare_at_price: compareAt, facebook_url: facebookUrl, stock_qty: stockQty, active,
-      weight_kg: weightKg, length_cm: lengthCm, width_cm: widthCm, height_cm: heightCm, personalisable, personalise_label: personaliseLabel, exclude_from_catalogue: excludeCatalogue, quote_only: quoteOnly, tags: tagsText, sku: skuText, barcode: barcodeText, preorder, preorder_note: preorderNote }, file, { variants, breaks, keptImages, newImages, departmentIds: deptIds, bundle: bundle.filter((b) => b.product_id && Number(b.qty) >= 1), categoryIds: catIds });
-    setSaving(false);
-    if (ok) onClose();
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" style={{ background: "rgba(0,0,0,0.6)" }} onClick={onClose}>
-      <div className="w-full sm:max-w-sm sm:rounded-2xl rounded-t-2xl p-4 max-h-[85vh] overflow-y-auto" style={{ background: c.bg }} onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4">
-          <div className="font-extrabold uppercase tracking-tight text-lg">{product.id ? "Edit product" : "Add product"}</div>
-          <button onClick={onClose}><X size={18} style={{ color: c.textDim }} /></button>
-        </div>
-        <div className="space-y-3">
-          <div>
-            <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Name</label>
-            <input value={name} onChange={(e) => setName(e.target.value)} className="w-full border rounded-lg px-3 py-2.5 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-          </div>
-          <div>
-            <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Description</label>
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className="w-full border rounded-lg px-3 py-2.5 font-body text-sm outline-none resize-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-          </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Price ({CURRENCY_PREFIX})</label>
-              <input type="number" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} className="w-full border rounded-lg px-3 py-2.5 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-            </div>
-            <div>
-              <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Stock</label>
-              {hasVariants
-                ? <div className="w-full border rounded-lg px-3 py-2.5 font-body text-sm" style={{ background: c.surface, borderColor: c.border, color: c.textDim }}>{varStockTotal} (from options)</div>
-                : <input type="number" min="0" value={stockQty} onChange={(e) => setStockQty(e.target.value)} className="w-full border rounded-lg px-3 py-2.5 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />}
-            </div>
-          </div>
-          <div>
-            <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Old price ({CURRENCY_PREFIX}) — shown crossed out</label>
-            <input type="number" min="0" step="0.01" value={compareAt} onChange={(e) => setCompareAt(e.target.value)} placeholder="Leave blank if not on sale" className="w-full border rounded-lg px-3 py-2.5 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-          </div>
-          <div>
-            <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Facebook link for this product</label>
-            <input type="url" value={facebookUrl} onChange={(e) => setFacebookUrl(e.target.value)} placeholder="https://www.facebook.com/..." className="w-full border rounded-lg px-3 py-2.5 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-            <p className="font-body text-xs mt-1" style={{ color: c.textFaint }}>Link to this product's post on your Facebook page. Shoppers get a Facebook button that opens it. Blank hides the button.</p>
-          </div>
-          <div data-testid="variant-editor">
-            <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Options (size, colour...)</label>
-            <div className="space-y-2">
-              {variants.map((v, i) => (
-                <div key={v.id || `n${i}`} className="grid grid-cols-[1fr_4.5rem_4rem_auto] gap-1.5 items-center">
-                  <input value={v.name} onChange={(e) => setVar(i, { name: e.target.value })} placeholder="e.g. Large / Black" aria-label="Option name" className={inputCls} style={inputStyle} />
-                  <input type="number" min="0" step="0.01" value={v.price} onChange={(e) => setVar(i, { price: e.target.value })} placeholder="Price" aria-label="Option price" className={inputCls} style={inputStyle} />
-                  <input type="number" min="0" value={v.stock_qty} onChange={(e) => setVar(i, { stock_qty: e.target.value })} placeholder="Stock" aria-label="Option stock" className={inputCls} style={inputStyle} />
-                  <button type="button" onClick={() => setVariants((vs) => vs.filter((_, j) => j !== i))} aria-label="Remove option" className="w-7 h-7 flex items-center justify-center" style={{ color: c.red }}><Trash2 size={14} /></button>
-                </div>
-              ))}
-            </div>
-            <button type="button" onClick={() => setVariants((vs) => [...vs, { name: "", price: "", stock_qty: 0, active: true }])} className="mt-2 font-body text-xs font-semibold px-3 py-1.5 rounded-full flex items-center gap-1" style={{ background: c.surface, color: c.textDim }}><Plus size={12} /> Add option</button>
-            <p className="font-body text-xs mt-1" style={{ color: c.textFaint }}>Each option has its own stock. Price is optional; blank uses the product price.</p>
-          </div>
-          <div data-testid="break-editor">
-            <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Quantity prices</label>
-            <div className="space-y-2">
-              {breaks.map((b, i) => (
-                <div key={i} className="grid grid-cols-[1fr_1fr_auto] gap-1.5 items-center">
-                  <input type="number" min="2" value={b.min_qty} onChange={(e) => setBrk(i, { min_qty: e.target.value })} placeholder="Buy at least" aria-label="Minimum quantity" className={inputCls} style={inputStyle} />
-                  <input type="number" min="0" step="0.01" value={b.unit_price} onChange={(e) => setBrk(i, { unit_price: e.target.value })} placeholder={`Each (${CURRENCY_PREFIX})`} aria-label="Price each" className={inputCls} style={inputStyle} />
-                  <button type="button" onClick={() => setBreaks((bs) => bs.filter((_, j) => j !== i))} aria-label="Remove quantity price" className="w-7 h-7 flex items-center justify-center" style={{ color: c.red }}><Trash2 size={14} /></button>
-                </div>
-              ))}
-            </div>
-            <button type="button" onClick={() => setBreaks((bs) => [...bs, { min_qty: "", unit_price: "" }])} className="mt-2 font-body text-xs font-semibold px-3 py-1.5 rounded-full flex items-center gap-1" style={{ background: c.surface, color: c.textDim }}><Plus size={12} /> Add quantity price</button>
-            <p className="font-body text-xs mt-1" style={{ color: c.textFaint }}>Example: buy at least 3, R90 each. Counts all options of this product together.</p>
-          </div>
-          <div data-testid="dept-picker">
-            <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Departments (pick all that apply)</label>
-            <div className="flex flex-wrap gap-2">
-              {departments.map((d) => {
-                const on = deptIds.includes(d.id);
-                return (
-                  <button key={d.id} type="button" onClick={() => toggleDept(d.id)} aria-pressed={on}
-                    className="font-body text-xs font-semibold px-3 py-1.5 rounded-full border"
-                    style={{ background: on ? SHOP_GOLD : c.surface, color: on ? "#1a1200" : c.text, borderColor: on ? SHOP_GOLD : c.border }}>{d.name}</button>
-                );
-              })}
-              {departments.length === 0 && <span className="font-body text-xs" style={{ color: c.textFaint }}>No departments yet — the product will show under “Other”.</span>}
-            </div>
-            {deptIds.length > 1 && <p className="font-body text-xs mt-1" style={{ color: c.textFaint }}>The first one you picked is its main department.</p>}
-          </div>
-          {deptIds.map((did) => {
-            const dept = departments.find((d) => d.id === did);
-            const tree = flattenCategoryTree(categories.filter((cat) => cat.department_id === did));
-            if (!dept || tree.length === 0) return null;
-            return (
-              <div key={did} data-testid="cat-picker">
-                <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Categories in {dept.name}</label>
-                <div className="rounded-lg border p-2 space-y-1" style={{ background: c.surface, borderColor: c.border }}>
-                  {tree.map((cat) => (
-                    <label key={cat.id} className="flex items-center gap-2 cursor-pointer font-body text-sm" style={{ paddingLeft: cat.depth * 16 }}>
-                      <input type="checkbox" checked={catIds.includes(cat.id)} onChange={() => toggleCat(cat.id)} />
-                      <span>{cat.depth > 0 ? "↳ " : ""}{cat.name}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-          <label className="font-body text-sm flex items-center gap-2" data-testid="quote-only-toggle">
-            <input type="checkbox" checked={quoteOnly} onChange={(e) => setQuoteOnly(e.target.checked)} /> Price on request (shoppers ask for a quote instead of adding to cart)
-          </label>
-          <div data-testid="bundle-admin">
-            <div className="font-body text-xs font-semibold mb-1.5" style={{ color: c.textDim }}>Bundle contents (optional)</div>
-            {bundle.map((b, i) => (
-              <div key={i} className="flex gap-2 mb-2">
-                <select value={b.product_id} onChange={(e) => setBundle((bs) => bs.map((x, j) => j === i ? { ...x, product_id: e.target.value } : x))} aria-label="Bundle item" className="flex-1 min-w-0 border rounded-lg px-2 py-2 font-body text-sm" style={{ background: c.surface, borderColor: c.border, color: c.text }}>
-                  <option value="">Choose a product…</option>
-                  {bundleChoices.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-                <input type="number" min="1" max="99" value={b.qty} onChange={(e) => setBundle((bs) => bs.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} aria-label="Bundle item quantity" className="w-16 border rounded-lg px-2 py-2 font-body text-sm" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-                <button type="button" onClick={() => setBundle((bs) => bs.filter((_, j) => j !== i))} className="font-body text-xs px-2" style={{ color: c.red }}>Remove</button>
-              </div>
-            ))}
-            <button type="button" onClick={() => setBundle((bs) => [...bs, { product_id: "", qty: 1 }])} data-testid="bundle-add" className="font-body text-xs font-semibold px-3 py-1.5 rounded-full" style={{ background: c.surface, color: c.text, border: `1px solid ${c.border}` }}>+ Add a product to this bundle</button>
-            {bundle.length > 0 && (() => {
-              const worth = bundle.reduce((n, b) => n + (Number(allProducts.find((p) => p.id === b.product_id)?.price) || 0) * (Number(b.qty) || 0), 0);
-              return <div className="font-body text-[11px] mt-1.5" style={{ color: c.textFaint }}>Bought separately these cost {formatMoney(worth)}. Set the bundle price above. Stock comes from the products inside, so you don't set it here.</div>;
-            })()}
-          </div>
-          <div data-testid="preorder-admin">
-            <label className="font-body text-sm flex items-center gap-2">
-              <input type="checkbox" checked={preorder} onChange={(e) => setPreorder(e.target.checked)} data-testid="preorder-toggle" /> Pre-order (take orders without stock)
-            </label>
-            {preorder && (
-              <input value={preorderNote} onChange={(e) => setPreorderNote(e.target.value.slice(0, 80))} placeholder="e.g. Arrives mid-December" aria-label="Pre-order note" data-testid="preorder-note-input"
-                className="w-full mt-2 border rounded-lg px-3 py-2 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-            )}
-            <div className="font-body text-[11px] mt-1" style={{ color: c.textFaint }}>Stock is not counted for pre-orders. Untick it when the stock arrives and enter the new stock level.</div>
-          </div>
-          <div className="grid grid-cols-2 gap-3" data-testid="sku-admin">
-            <div>
-              <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>SKU (optional)</label>
-              <input value={skuText} onChange={(e) => setSkuText(e.target.value)} placeholder="e.g. HOOD-BLK-M" aria-label="SKU" data-testid="sku-input"
-                className="w-full border rounded-lg px-3 py-2 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-            </div>
-            <div>
-              <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Barcode (optional)</label>
-              <input value={barcodeText} onChange={(e) => setBarcodeText(e.target.value)} placeholder="EAN / UPC" aria-label="Barcode" data-testid="barcode-input" inputMode="numeric"
-                className="w-full border rounded-lg px-3 py-2 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-            </div>
-          </div>
-          <div>
-            <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Tags (optional, separated by commas)</label>
-            <input value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="e.g. hoodie, winter, school" aria-label="Tags" data-testid="tags-input"
-              className="w-full border rounded-lg px-3 py-2 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-            <div className="font-body text-[11px] mt-1" style={{ color: c.textFaint }}>Shoppers can search by tags, and the most used ones show as quick links on the shop home.</div>
-          </div>
-          <div data-testid="personalise-admin">
-            <label className="font-body text-sm flex items-center gap-2"><input type="checkbox" checked={personalisable} onChange={(e) => setPersonalisable(e.target.checked)} /> Shoppers can personalise this item (name, number, print or embroidery wording)</label>
-            {personalisable && <input value={personaliseLabel} onChange={(e) => setPersonaliseLabel(e.target.value)} placeholder="Label shown to shoppers, e.g. Name and number for the back" aria-label="Personalisation label" maxLength={80}
-              className="w-full border rounded-lg px-3 py-2 mt-2 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />}
-          </div>
-          <div>
-            <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Parcel weight and size (for delivery)</label>
-            <div className="grid grid-cols-4 gap-2">
-              {[["kg", weightKg, setWeightKg, "0.1"], ["L cm", lengthCm, setLengthCm, "1"], ["W cm", widthCm, setWidthCm, "1"], ["H cm", heightCm, setHeightCm, "1"]].map(([ph, val, set, step]) => (
-                <input key={ph} type="number" min="0" step={step} value={val} onChange={(e) => set(e.target.value)} placeholder={ph} aria-label={ph}
-                  className="w-full border rounded-lg px-2 py-2.5 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-              ))}
-            </div>
-            <p className="font-body text-xs mt-1" style={{ color: c.textFaint }}>Used to price delivery and to check the parcel fits a PAXI bag. Leave blank to use the default weight.</p>
-          </div>
-          <label className="flex items-center gap-2 border border-dashed rounded-lg px-3 py-3 cursor-pointer font-body text-sm" style={{ borderColor: c.borderStrong, color: file ? c.text : c.textDim }}>
-            <Upload size={15} /> {file ? file.name : "Product photo"}
-            <input type="file" accept="image/*" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} />
-          </label>
-          {(file || product.image_url) && (
-            <button type="button" onClick={() => setRemoverSource({ kind: "main", source: file || product.image_url })}
-              className="font-body text-xs font-semibold px-3 py-2 rounded-full flex items-center gap-1.5" style={{ background: c.surface, color: c.text, border: `1px solid ${c.border}` }}>
-              <Wand2 size={13} /> Remove background from photo
-            </button>
-          )}
-          <div data-testid="photo-editor">
-            <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>More photos</label>
-            <div className="flex flex-wrap gap-2">
-              {keptImages.map((im) => (
-                <div key={im.id} className="relative w-14 h-14 rounded-lg overflow-hidden">
-                  <img src={toProxiedUrl(im.url)} alt="" className="w-full h-full object-cover" />
-                  <button type="button" onClick={() => setKeptImages((l) => l.filter((x) => x.id !== im.id))} aria-label="Remove photo" className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full flex items-center justify-center" style={{ background: "rgba(0,0,0,0.6)", color: "#fff" }}><X size={11} /></button>
-                </div>
-              ))}
-              {newImages.map((f2, i) => (
-                <div key={i} className="relative w-14 h-14 rounded-lg flex items-center justify-center font-body text-[10px] text-center px-1 overflow-hidden" style={{ background: c.surface, color: c.textDim }}>
-                  {f2.name.slice(0, 14)}
-                  <button type="button" onClick={() => setRemoverSource({ kind: i, source: f2 })} aria-label="Remove background" className="absolute bottom-0.5 left-0.5 w-5 h-5 rounded-full flex items-center justify-center" style={{ background: "rgba(0,0,0,0.6)", color: "#fff" }}><Wand2 size={11} /></button>
-                  <button type="button" onClick={() => setNewImages((l) => l.filter((_, j) => j !== i))} aria-label="Remove photo" className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full flex items-center justify-center" style={{ background: "rgba(0,0,0,0.6)", color: "#fff" }}><X size={11} /></button>
-                </div>
-              ))}
-              <label className="w-14 h-14 rounded-lg border border-dashed flex items-center justify-center cursor-pointer" style={{ borderColor: c.borderStrong, color: c.textDim }} aria-label="Add photos">
-                <Plus size={18} />
-                <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) setNewImages((l) => [...l, ...fs]); e.target.value = ""; }} />
-              </label>
-            </div>
-          </div>
-          <label className="flex items-center gap-2 cursor-pointer select-none">
-            <span className="relative w-4 h-4 shrink-0 rounded flex items-center justify-center" style={{ background: active ? c.accent : "transparent", border: `1px solid ${active ? c.accent : c.borderStrong}` }}>
-              <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="absolute inset-0 opacity-0 cursor-pointer" />
-              {active && <CheckCircle2 size={11} color={c.accentText} strokeWidth={3} />}
-            </span>
-            <span className="font-body text-xs" style={{ color: c.textDim }}>Visible in the shop</span>
-          </label>
-          <label className="flex items-center gap-2 cursor-pointer select-none" data-testid="catalogue-toggle">
-            <span className="relative w-4 h-4 shrink-0 rounded flex items-center justify-center" style={{ background: excludeCatalogue ? c.accent : "transparent", border: `1px solid ${excludeCatalogue ? c.accent : c.borderStrong}` }}>
-              <input type="checkbox" checked={excludeCatalogue} onChange={(e) => setExcludeCatalogue(e.target.checked)} className="absolute inset-0 opacity-0 cursor-pointer" />
-              {excludeCatalogue && <CheckCircle2 size={11} color={c.accentText} strokeWidth={3} />}
-            </span>
-            <span className="font-body text-xs" style={{ color: c.textDim }}>Exclude from Facebook / Instagram catalogue</span>
-          </label>
-          <button onClick={submit} disabled={saving || !name.trim() || !price} className="w-full font-body text-sm font-semibold py-3 rounded-full" style={{ background: SHOP_GOLD, color: "#1a1200", opacity: saving ? 0.6 : 1 }}>
-            {saving ? "Saving..." : "Save product"}
-          </button>
-        </div>
-      </div>
-      {removerSource && (
-        <div onClick={(e) => e.stopPropagation()}>
-          <BackgroundRemover source={removerSource.source} c={c} onClose={() => setRemoverSource(null)}
-            onDone={(f) => {
-              if (removerSource.kind === "main") setFile(f);
-              else setNewImages((l) => l.map((x, j) => (j === removerSource.kind ? f : x)));
-              setRemoverSource(null);
-            }} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ════════════════════════════════════════════════════════════════════
-// ADMIN — DEPARTMENTS
-// ════════════════════════════════════════════════════════════════════
-
-function AdminDepartments({ departments, categories, products, onReload, onReloadCategories, showToast, requestConfirm, onBack, c }) {
-  const [newName, setNewName] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [renamingId, setRenamingId] = useState(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [managingCatsFor, setManagingCatsFor] = useState(null); // department object, or null
-
-  const countFor = (deptId) => products.filter((p) => productDepts(p).includes(deptId)).length;
-  const catCountFor = (deptId) => categories.filter((cat) => cat.department_id === deptId).length;
-
-  const addDepartment = async () => {
-    if (!newName.trim()) return;
-    setAdding(true);
-    const nextPosition = departments.length > 0 ? Math.max(...departments.map((d) => d.position)) + 1 : 0;
-    const { error } = await supabase.from("shop_departments").insert({ name: newName.trim(), position: nextPosition });
-    setAdding(false);
-    if (error) { showToast(`Couldn't add department: ${error.message}`); return; }
-    setNewName("");
-    await onReload();
-  };
-
-  const renameDepartment = async (dept) => {
-    if (!renameValue.trim() || renameValue.trim() === dept.name) { setRenamingId(null); return; }
-    const { error } = await supabase.from("shop_departments").update({ name: renameValue.trim() }).eq("id", dept.id);
-    setRenamingId(null);
-    if (error) { showToast(`Couldn't rename: ${error.message}`); return; }
-    await onReload();
-  };
-
-  const deleteDepartment = (dept) => {
-    const affected = countFor(dept.id);
-    const affectedCats = catCountFor(dept.id);
-    requestConfirm([
-      `Delete "${dept.name}"? ${affected > 0 ? `${affected} product${affected === 1 ? "" : "s"} will move to "Other".` : "This can't be undone."}`,
-      `Are you sure? ${affectedCats > 0 ? `Its ${affectedCats} categor${affectedCats === 1 ? "y" : "ies"} will be deleted too.` : "This department will be gone for good."}`,
-      `Final check — click to permanently delete "${dept.name}".`,
-    ], async () => {
-      const { error } = await supabase.from("shop_departments").delete().eq("id", dept.id);
-      if (error) { showToast(`Couldn't delete: ${error.message}`); return; }
-      showToast(affected > 0 ? `Deleted — ${affected} product${affected === 1 ? "" : "s"} moved to "Other".` : "Department deleted.");
-      await onReload();
-      if (affectedCats > 0) await onReloadCategories(); // its categories cascade-delete with it
-    });
-  };
-
-  // Swaps position with the neighbour above/below — reordering is just a
-  // two-row position swap, no drag-and-drop library needed.
-  const move = async (dept, direction) => {
-    const idx = departments.findIndex((d) => d.id === dept.id);
-    const swapIdx = idx + direction;
-    if (swapIdx < 0 || swapIdx >= departments.length) return;
-    const other = departments[swapIdx];
-    await supabase.from("shop_departments").update({ position: other.position }).eq("id", dept.id);
-    await supabase.from("shop_departments").update({ position: dept.position }).eq("id", other.id);
-    await onReload();
-  };
-
-  if (managingCatsFor) {
-    return (
-      <AdminCategories department={managingCatsFor} categories={categories} products={products}
-        onReload={onReloadCategories} showToast={showToast} requestConfirm={requestConfirm} onBack={() => setManagingCatsFor(null)} c={c} />
-    );
-  }
-
-  return (
-    <div>
-      <div className="flex items-center gap-2 mb-5">
-        <button onClick={onBack} className="w-8 h-8 flex items-center justify-center rounded-full" style={{ background: c.surface, color: c.textDim }}><ArrowLeft size={14} /></button>
-        <LayoutGrid size={20} style={{ color: SHOP_GOLD }} />
-        <h1 className="text-2xl font-extrabold uppercase tracking-tight leading-none">Departments</h1>
-      </div>
-
-      <div className="flex items-center gap-2 mb-4">
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New department name..."
-          onKeyDown={(e) => e.key === "Enter" && addDepartment()}
-          className="flex-1 border rounded-lg px-3 py-2.5 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-        <button onClick={addDepartment} disabled={!newName.trim() || adding} className="font-body text-sm font-semibold px-4 py-2.5 rounded-full shrink-0" style={{ background: SHOP_GOLD, color: "#1a1200", opacity: newName.trim() ? 1 : 0.5 }}>
-          Add
-        </button>
-      </div>
-
-      {departments.length === 0 ? (
-        <div className="border border-dashed rounded-xl p-8 text-center font-body" style={{ borderColor: c.borderStrong, color: c.textDim }}>
-          No departments yet — everything shows under "Other" until you add one.
-        </div>
-      ) : (
-        <div className="space-y-1.5">
-          {departments.map((d, i) => (
-            <div key={d.id} className="flex items-center gap-2 rounded-xl p-2.5 border" style={{ background: c.surface, borderColor: c.border }}>
-              <div className="flex flex-col shrink-0">
-                <button onClick={() => move(d, -1)} disabled={i === 0} className="w-6 h-4 flex items-center justify-center" style={{ color: c.textDim, opacity: i === 0 ? 0.3 : 1 }}><ChevronUp size={13} /></button>
-                <button onClick={() => move(d, 1)} disabled={i === departments.length - 1} className="w-6 h-4 flex items-center justify-center" style={{ color: c.textDim, opacity: i === departments.length - 1 ? 0.3 : 1 }}><ChevronDown size={13} /></button>
-              </div>
-              {renamingId === d.id ? (
-                <input autoFocus value={renameValue} onChange={(e) => setRenameValue(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && renameDepartment(d)} onBlur={() => renameDepartment(d)}
-                  className="flex-1 border rounded-lg px-2 py-1.5 font-body text-sm outline-none" style={{ background: c.surfaceHover, borderColor: c.borderStrong, color: c.text }} />
-              ) : (
-                <div className="min-w-0 flex-1">
-                  <div className="font-body text-sm font-semibold truncate">{d.name}</div>
-                  <div className="font-mono text-[10px]" style={{ color: c.textFaint }}>
-                    {countFor(d.id)} product{countFor(d.id) === 1 ? "" : "s"} · {catCountFor(d.id)} categor{catCountFor(d.id) === 1 ? "y" : "ies"}
-                  </div>
-                </div>
-              )}
-              {renamingId !== d.id && (
-                <button onClick={() => setManagingCatsFor(d)} className="font-body text-[11px] font-semibold px-2.5 py-1.5 rounded-full shrink-0" style={{ background: c.surfaceHover, color: c.text }}>Categories</button>
-              )}
-              {renamingId !== d.id && (
-                <button onClick={() => { setRenamingId(d.id); setRenameValue(d.name); }} className="font-body text-[11px] font-semibold px-2.5 py-1.5 rounded-full shrink-0" style={{ background: c.surfaceHover, color: c.text }}>Rename</button>
-              )}
-              <button onClick={() => deleteDepartment(d)} className="w-7 h-7 flex items-center justify-center rounded-full shrink-0" style={{ color: c.red }}><Trash2 size={13} /></button>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ════════════════════════════════════════════════════════════════════
-// ADMIN — CATEGORIES (scoped to one department)
-// ════════════════════════════════════════════════════════════════════
-
-// The category level(s) of the browse hierarchy: every category belongs to
-// exactly one department, and can itself have subcategories, which can have
-// their own subcategories, and so on — there's no cap on how deep this goes.
-// Top-level add mirrors AdminDepartments' add/rename/reorder/delete pattern;
-// CategoryRow below recurses to render (and let you extend) the rest of the tree.
-function AdminCategories({ department, categories, products, onReload, showToast, requestConfirm, onBack, c }) {
-  const [newName, setNewName] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [renamingId, setRenamingId] = useState(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [addingUnder, setAddingUnder] = useState(null); // id of the category currently showing an "add subcategory" input
-  const [subName, setSubName] = useState("");
-  const [addingSub, setAddingSub] = useState(false);
-
-  const deptCategories = categories.filter((cat) => cat.department_id === department.id);
-  const topLevel = categoryChildren(deptCategories, null);
-  const countFor = (catId) => products.filter((p) => productCats(p).includes(catId)).length;
-
-  const addCategory = async (parentId, name) => {
-    if (!name.trim()) return false;
-    const siblings = categoryChildren(deptCategories, parentId);
-    const nextPosition = siblings.length > 0 ? Math.max(...siblings.map((cat) => cat.position)) + 1 : 0;
-    const { error } = await supabase.from("shop_categories").insert({ name: name.trim(), department_id: department.id, parent_category_id: parentId, position: nextPosition });
-    if (error) { showToast(`Couldn't add category: ${error.message}`); return false; }
-    await onReload();
-    return true;
-  };
-
-  const addTopLevel = async () => {
-    setAdding(true);
-    const ok = await addCategory(null, newName);
-    setAdding(false);
-    if (ok) setNewName("");
-  };
-
-  const addSub = async (parentId) => {
-    setAddingSub(true);
-    const ok = await addCategory(parentId, subName);
-    setAddingSub(false);
-    if (ok) { setSubName(""); setAddingUnder(null); }
-  };
-
-  const renameCategory = async (cat) => {
-    if (!renameValue.trim() || renameValue.trim() === cat.name) { setRenamingId(null); return; }
-    const { error } = await supabase.from("shop_categories").update({ name: renameValue.trim() }).eq("id", cat.id);
-    setRenamingId(null);
-    if (error) { showToast(`Couldn't rename: ${error.message}`); return; }
-    await onReload();
-  };
-
-  const deleteCategory = (cat) => {
-    const descendants = categoryDescendantIds(deptCategories, cat.id);
-    const affected = countFor(cat.id) + descendants.reduce((sum, id) => sum + countFor(id), 0);
-    const subNote = descendants.length > 0 ? ` (and ${descendants.length} subcategor${descendants.length === 1 ? "y" : "ies"})` : "";
-    requestConfirm([
-      `Delete "${cat.name}"${subNote}? ${affected > 0 ? `${affected} product${affected === 1 ? "" : "s"} will move to "Other".` : "This can't be undone."}`,
-      `Are you sure you want to remove "${cat.name}"${subNote}?`,
-      `Final check — click to permanently delete "${cat.name}".`,
-    ], async () => {
-      const { error } = await supabase.from("shop_categories").delete().eq("id", cat.id);
-      if (error) { showToast(`Couldn't delete: ${error.message}`); return; }
-      showToast(affected > 0 ? `Deleted${subNote} — ${affected} product${affected === 1 ? "" : "s"} moved to "Other".` : `Category deleted${subNote}.`);
-      await onReload();
-    });
-  };
-
-  // Reordering swaps position with a neighbour among the same parent's
-  // children only — siblings at every depth reorder independently.
-  const move = async (cat, direction) => {
-    const siblings = categoryChildren(deptCategories, cat.parent_category_id || null);
-    const idx = siblings.findIndex((c2) => c2.id === cat.id);
-    const swapIdx = idx + direction;
-    if (swapIdx < 0 || swapIdx >= siblings.length) return;
-    const other = siblings[swapIdx];
-    await supabase.from("shop_categories").update({ position: other.position }).eq("id", cat.id);
-    await supabase.from("shop_categories").update({ position: cat.position }).eq("id", other.id);
-    await onReload();
-  };
-
-  return (
-    <div>
-      <div className="flex items-center gap-2 mb-5">
-        <button onClick={onBack} className="w-8 h-8 flex items-center justify-center rounded-full" style={{ background: c.surface, color: c.textDim }}><ArrowLeft size={14} /></button>
-        <LayoutGrid size={20} style={{ color: SHOP_GOLD }} />
-        <div>
-          <h1 className="text-2xl font-extrabold uppercase tracking-tight leading-none">Categories</h1>
-          <div className="font-mono text-[10px] mt-0.5" style={{ color: c.textFaint }}>in {department.name}</div>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-2 mb-4">
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New top-level category name..."
-          onKeyDown={(e) => e.key === "Enter" && addTopLevel()}
-          className="flex-1 border rounded-lg px-3 py-2.5 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-        <button onClick={addTopLevel} disabled={!newName.trim() || adding} className="font-body text-sm font-semibold px-4 py-2.5 rounded-full shrink-0" style={{ background: SHOP_GOLD, color: "#1a1200", opacity: newName.trim() ? 1 : 0.5 }}>
-          Add
-        </button>
-      </div>
-
-      {topLevel.length === 0 ? (
-        <div className="border border-dashed rounded-xl p-8 text-center font-body" style={{ borderColor: c.borderStrong, color: c.textDim }}>
-          No categories in "{department.name}" yet — everything in it shows under "Other" until you add one.
-        </div>
-      ) : (
-        <div className="space-y-1.5">
-          {topLevel.map((cat) => (
-            <CategoryRow key={cat.id} cat={cat} depth={0} deptCategories={deptCategories} countFor={countFor}
-              renamingId={renamingId} renameValue={renameValue} setRenamingId={setRenamingId} setRenameValue={setRenameValue}
-              renameCategory={renameCategory} deleteCategory={deleteCategory} move={move}
-              addingUnder={addingUnder} setAddingUnder={setAddingUnder} subName={subName} setSubName={setSubName}
-              addSub={addSub} addingSub={addingSub} c={c} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// One row of the category tree, recursing into its own children — this is
-// what lets nesting go arbitrarily deep instead of stopping at one level.
-function CategoryRow({ cat, depth, deptCategories, countFor, renamingId, renameValue, setRenamingId, setRenameValue, renameCategory, deleteCategory, move, addingUnder, setAddingUnder, subName, setSubName, addSub, addingSub, c }) {
-  const kids = categoryChildren(deptCategories, cat.id);
-  const siblings = categoryChildren(deptCategories, cat.parent_category_id || null);
-  const idx = siblings.findIndex((s) => s.id === cat.id);
-  const isRenaming = renamingId === cat.id;
-  const isAddingSub = addingUnder === cat.id;
-
-  return (
-    <div>
-      <div className="flex items-center gap-2 rounded-xl p-2.5 border" style={{ background: c.surface, borderColor: c.border, marginLeft: depth * 18 }}>
-        <div className="flex flex-col shrink-0">
-          <button onClick={() => move(cat, -1)} disabled={idx === 0} className="w-6 h-4 flex items-center justify-center" style={{ color: c.textDim, opacity: idx === 0 ? 0.3 : 1 }}><ChevronUp size={13} /></button>
-          <button onClick={() => move(cat, 1)} disabled={idx === siblings.length - 1} className="w-6 h-4 flex items-center justify-center" style={{ color: c.textDim, opacity: idx === siblings.length - 1 ? 0.3 : 1 }}><ChevronDown size={13} /></button>
-        </div>
-        {isRenaming ? (
-          <input autoFocus value={renameValue} onChange={(e) => setRenameValue(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && renameCategory(cat)} onBlur={() => renameCategory(cat)}
-            className="flex-1 border rounded-lg px-2 py-1.5 font-body text-sm outline-none" style={{ background: c.surfaceHover, borderColor: c.borderStrong, color: c.text }} />
-        ) : (
-          <div className="min-w-0 flex-1">
-            <div className="font-body text-sm font-semibold truncate">{cat.name}</div>
-            <div className="font-mono text-[10px]" style={{ color: c.textFaint }}>
-              {countFor(cat.id)} product{countFor(cat.id) === 1 ? "" : "s"}
-              {kids.length > 0 && ` · ${kids.length} subcategor${kids.length === 1 ? "y" : "ies"}`}
-            </div>
-          </div>
-        )}
-        {!isRenaming && (
-          <button onClick={() => { setAddingUnder(isAddingSub ? null : cat.id); setSubName(""); }} className="font-body text-[11px] font-semibold px-2.5 py-1.5 rounded-full shrink-0" style={{ background: c.surfaceHover, color: c.text }}>+ Sub</button>
-        )}
-        {!isRenaming && (
-          <button onClick={() => { setRenamingId(cat.id); setRenameValue(cat.name); }} className="font-body text-[11px] font-semibold px-2.5 py-1.5 rounded-full shrink-0" style={{ background: c.surfaceHover, color: c.text }}>Rename</button>
-        )}
-        <button onClick={() => deleteCategory(cat)} className="w-7 h-7 flex items-center justify-center rounded-full shrink-0" style={{ color: c.red }}><Trash2 size={13} /></button>
-      </div>
-
-      {isAddingSub && (
-        <div className="flex items-center gap-2 mt-1.5 mb-1.5" style={{ marginLeft: (depth + 1) * 18 }}>
-          <input autoFocus value={subName} onChange={(e) => setSubName(e.target.value)} placeholder={`New category under "${cat.name}"...`}
-            onKeyDown={(e) => e.key === "Enter" && addSub(cat.id)}
-            className="flex-1 border rounded-lg px-3 py-2 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-          <button onClick={() => addSub(cat.id)} disabled={!subName.trim() || addingSub} className="font-body text-xs font-semibold px-3 py-2 rounded-full shrink-0" style={{ background: SHOP_GOLD, color: "#1a1200", opacity: subName.trim() ? 1 : 0.5 }}>
-            Add
-          </button>
-        </div>
-      )}
-
-      {kids.length > 0 && (
-        <div className="space-y-1.5 mt-1.5">
-          {kids.map((child) => (
-            <CategoryRow key={child.id} cat={child} depth={depth + 1} deptCategories={deptCategories} countFor={countFor}
-              renamingId={renamingId} renameValue={renameValue} setRenamingId={setRenamingId} setRenameValue={setRenameValue}
-              renameCategory={renameCategory} deleteCategory={deleteCategory} move={move}
-              addingUnder={addingUnder} setAddingUnder={setAddingUnder} subName={subName} setSubName={setSubName}
-              addSub={addSub} addingSub={addingSub} c={c} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ════════════════════════════════════════════════════════════════════
-// ADMIN — ORDERS
-// ════════════════════════════════════════════════════════════════════
-
-// Courier name + tracking number for an order, saved straight on the order.
-// Shoppers see them on the track page.
-function TrackingEditor({ order, showToast, onSaved, c }) {
-  const [courier, setCourier] = useState(order.courier_name || (order.delivery_method === "paxi" ? "PAXI" : order.delivery_method === "pudo" ? "Pudo" : order.delivery_method === "courier" ? "The Courier Guy" : ""));
-  const [tracking, setTracking] = useState(order.tracking_number || "");
-  const [saving, setSaving] = useState(false);
-  const dirty = (courier.trim() || null) !== (order.courier_name || null) || (tracking.trim() || null) !== (order.tracking_number || null);
-  const save = async () => {
-    setSaving(true);
-    const { error } = await supabase.rpc("admin_set_shop_order_tracking", { p_order_id: order.id, p_courier: courier.trim(), p_tracking: tracking.trim() });
-    setSaving(false);
-    if (error) { showToast(`Couldn't save tracking: ${error.message}`); return; }
-    showToast("Tracking saved.");
-    onSaved && onSaved();
-  };
-  return (
-    <div className="grid grid-cols-[1fr_1.4fr_auto] gap-1.5 mt-2.5">
-      <input value={courier} onChange={(e) => setCourier(e.target.value)} placeholder="Courier" aria-label="Courier"
-        className="border rounded-lg px-2.5 py-2 font-body text-xs outline-none min-w-0" style={{ background: c.bg, borderColor: c.border, color: c.text }} />
-      <input value={tracking} onChange={(e) => setTracking(e.target.value)} placeholder="Tracking number" aria-label="Tracking number"
-        className="border rounded-lg px-2.5 py-2 font-body text-xs outline-none min-w-0" style={{ background: c.bg, borderColor: c.border, color: c.text }} />
-      <button onClick={save} disabled={!dirty || saving} className="font-body text-xs font-semibold px-3 rounded-lg" style={{ background: SHOP_GOLD, color: "#1a1200", opacity: (!dirty || saving) ? 0.5 : 1 }}>{saving ? "..." : "Save"}</button>
-    </div>
-  );
-}
-
-const DEFAULT_DELIVERY_CONFIG = {
-  default_weight_kg: 0.5, free_over: 0,
-  collection: { enabled: false, address: "", hours: "" },
-  courier: { enabled: false, fee: 0, days: "2 to 4 working days" },
-  pudo: { enabled: false, fee: 0, days: "2 to 4 working days" },
-  paxi: { enabled: false, standard_fee: 109.95, large_fee: 139.95, days: "3 to 5 working days" },
-};
-
-// Module-level on purpose: defining these inside DeliverySettings would give
-// them a new identity on every render and drop input focus on each keystroke.
-function DField({ label, c, children }) {
-  return <label className="block"><span className="font-body text-xs" style={{ color: c.textDim }}>{label}</span>{children}</label>;
-}
-function DToggle({ checked, onChange, label }) {
-  return (
-    <label className="flex items-center gap-2 font-body text-sm font-semibold cursor-pointer">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /> {label}
-    </label>
-  );
-}
-
-// Admin: which delivery methods are on and what they cost. Stored as JSON in
-// shop_settings ("delivery_config"); the server prices every order from it.
-function DeliverySettings({ showToast, c }) {
-  const [open, setOpen] = useState(false);
-  const [cfg, setCfg] = useState(null);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (!open || cfg) return;
-    (async () => {
-      const { data } = await supabase.from("shop_settings").select("value").eq("key", "delivery_config").maybeSingle();
-      let parsed = {};
-      try { parsed = data?.value ? JSON.parse(data.value) : {}; } catch { parsed = {}; }
-      const merged = { ...DEFAULT_DELIVERY_CONFIG, ...parsed };
-      for (const k of ["collection", "courier", "pudo", "paxi"]) merged[k] = { ...DEFAULT_DELIVERY_CONFIG[k], ...(parsed[k] || {}) };
-      setCfg(merged);
-    })();
-  }, [open]);
-  const setMethod = (m, patch) => setCfg((x) => ({ ...x, [m]: { ...x[m], ...patch } }));
-  const save = async () => {
-    setSaving(true);
-    const clean = { ...cfg, default_weight_kg: Number(cfg.default_weight_kg) || 0.5, free_over: Number(cfg.free_over) || 0,
-      courier: { ...cfg.courier, fee: Number(cfg.courier.fee) || 0 }, pudo: { ...cfg.pudo, fee: Number(cfg.pudo.fee) || 0 },
-      paxi: { ...cfg.paxi, standard_fee: Number(cfg.paxi.standard_fee) || 0, large_fee: Number(cfg.paxi.large_fee) || 0 } };
-    const { error } = await supabase.from("shop_settings").upsert({ key: "delivery_config", value: JSON.stringify(clean), updated_at: new Date().toISOString() });
-    setSaving(false);
-    if (error) { showToast(`Couldn't save: ${error.message}`); return; }
-    showToast("Delivery settings saved.");
-  };
-  const inputCls = "w-full border rounded-lg px-2.5 py-2 font-body text-sm outline-none";
-  const inputStyle = { background: c.bg, borderColor: c.border, color: c.text };
-  return (
-    <div className="rounded-xl border mb-4" style={{ background: c.surface, borderColor: c.border }}>
-      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between px-3 py-2.5 font-body text-sm font-semibold" aria-expanded={open}>
-        <span>Delivery methods and prices</span>{open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-      </button>
-      {open && !cfg && <div className="px-3 pb-3"><Spinner c={c} /></div>}
-      {open && cfg && (
-        <div className="px-3 pb-3 space-y-4">
-          <p className="font-body text-xs" style={{ color: c.textFaint }}>Switch on the methods you offer. With none switched on, checkout has no delivery step. These are fixed prices you set; they are not live courier quotes.</p>
-          <div className="grid grid-cols-2 gap-2">
-            <DField c={c} label="Free delivery above (R, 0 = never)"><input type="number" min="0" value={cfg.free_over} onChange={(e) => setCfg((x) => ({ ...x, free_over: e.target.value }))} className={inputCls} style={inputStyle} /></DField>
-            <DField c={c} label="Weight if a product has none (kg)"><input type="number" min="0" step="0.1" value={cfg.default_weight_kg} onChange={(e) => setCfg((x) => ({ ...x, default_weight_kg: e.target.value }))} className={inputCls} style={inputStyle} /></DField>
-          </div>
-
-          <div className="space-y-2">
-            <DToggle checked={!!cfg.collection.enabled} onChange={(v) => setMethod("collection", { enabled: v })} label="Collect from us" />
-            {cfg.collection.enabled && (<>
-              <DField c={c} label="Collection address"><input value={cfg.collection.address} onChange={(e) => setMethod("collection", { address: e.target.value })} className={inputCls} style={inputStyle} /></DField>
-              <DField c={c} label="Collection hours"><input value={cfg.collection.hours} onChange={(e) => setMethod("collection", { hours: e.target.value })} placeholder="Mon to Fri, 9am to 5pm" className={inputCls} style={inputStyle} /></DField>
-            </>)}
-          </div>
-
-          {[["courier", "Courier to the door (The Courier Guy)"], ["pudo", "Pudo locker"]].map(([m, label]) => (
-            <div key={m} className="space-y-2">
-              <DToggle checked={!!cfg[m].enabled} onChange={(v) => setMethod(m, { enabled: v })} label={label} />
-              {cfg[m].enabled && (
-                <div className="grid grid-cols-2 gap-2">
-                  <DField c={c} label="Fee (R)"><input type="number" min="0" step="0.01" value={cfg[m].fee} onChange={(e) => setMethod(m, { fee: e.target.value })} className={inputCls} style={inputStyle} /></DField>
-                  <DField c={c} label="Time shown to shopper"><input value={cfg[m].days} onChange={(e) => setMethod(m, { days: e.target.value })} className={inputCls} style={inputStyle} /></DField>
-                </div>
-              )}
-            </div>
-          ))}
-
-          <div className="space-y-2">
-            <DToggle checked={!!cfg.paxi.enabled} onChange={(v) => setMethod("paxi", { enabled: v })} label="PAXI at a PEP store" />
-            {cfg.paxi.enabled && (
-              <div className="grid grid-cols-2 gap-2">
-                <DField c={c} label="Standard bag fee (R, up to 5 kg)"><input type="number" min="0" step="0.01" value={cfg.paxi.standard_fee} onChange={(e) => setMethod("paxi", { standard_fee: e.target.value })} className={inputCls} style={inputStyle} /></DField>
-                <DField c={c} label="Large bag fee (R, up to 10 kg)"><input type="number" min="0" step="0.01" value={cfg.paxi.large_fee} onChange={(e) => setMethod("paxi", { large_fee: e.target.value })} className={inputCls} style={inputStyle} /></DField>
-                <div className="col-span-2"><DField c={c} label="Time shown to shopper"><input value={cfg.paxi.days} onChange={(e) => setMethod("paxi", { days: e.target.value })} className={inputCls} style={inputStyle} /></DField></div>
-                <p className="col-span-2 font-body text-xs" style={{ color: c.textFaint }}>Check current prices with PAXI; they change. Parcels over 10 kg or longer than 60 cm are not offered PAXI.</p>
-              </div>
-            )}
-          </div>
-
-          <button onClick={save} disabled={saving} className="font-body text-xs font-semibold px-4 py-2 rounded-full" style={{ background: SHOP_GOLD, color: "#1a1200", opacity: saving ? 0.6 : 1 }}>{saving ? "Saving..." : "Save delivery settings"}</button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-const ADMIN_OPEN_STATUSES = ["pending_review", "whatsapp_sent", "paid", "packed", "shipped"];
-const ADMIN_FILTERS = [
-  ["open", "To handle"], ["returns", "Returns"], ["pending_review", "Pending review"], ["whatsapp_sent", "WhatsApp"], ["paid", "Paid"],
-  ["packed", "Packed"], ["shipped", "Shipped"], ["delivered", "Delivered"], ["cancelled", "Cancelled"], ["rejected", "Rejected"], ["all", "All"],
-];
-
-function AdminOrders({ session, products, showToast, onReloadProducts, onOpenProducts, onOpenSales, eftDetails, onEftSaved, business, policies, templates, isAdmin, c }) {
-  const [doc, setDoc] = useState(null);
-  const [drafting, setDrafting] = useState(false);
-  const [orders, setOrders] = useState(null);
-  const [filter, setFilter] = useState("open");
-  const [search, setSearch] = useState("");
-  const [proofUrls, setProofUrls] = useState({});
-  const [bankOpen, setBankOpen] = useState(false);
-  const [bankDraft, setBankDraft] = useState(eftDetails || "");
-  const [savingBank, setSavingBank] = useState(false);
-
-  const [noteCounts, setNoteCounts] = useState({});
-  const load = async () => {
-    const { data, error } = await supabase.from("shop_orders").select(SHOP_ORDER_SELECT).order("created_at", { ascending: false });
-    if (!error) setOrders(data || []);
-    // How many private notes each order has, for the "Notes (n)" badge.
-    const { data: nrows } = await supabase.from("shop_order_notes").select("order_id").limit(5000);
-    const counts = {}; (nrows || []).forEach((r) => { counts[r.order_id] = (counts[r.order_id] || 0) + 1; });
-    setNoteCounts(counts);
-  };
-  useEffect(() => { load(); }, []);
-  useEffect(() => { setBankDraft(eftDetails || ""); }, [eftDetails]);
-
-  const viewProof = async (order) => {
-    if (!order.payment_proof_path) return;
-    const { data, error } = await supabase.storage.from("shop-payment-proofs").createSignedUrl(order.payment_proof_path, 120);
-    if (error || !data) { showToast("Couldn't generate a link to the proof."); return; }
-    window.open(data.signedUrl, "_blank", "noopener,noreferrer");
-  };
-
-  // Status changes go through the server: it also puts stock back when an
-  // order is rejected, cancelled or refunded (and reserves it for old orders
-  // that never did), so stock can't drift out of sync with orders.
-  const setStatus = async (order, status) => {
-    if ((status === "cancelled" || status === "rejected") && !window.confirm(`Mark ${order.order_number} as ${status}? Its items go back into stock.`)) return;
-    const { error } = await supabase.rpc("admin_set_shop_order_status", { p_order_id: order.id, p_status: status });
-    if (error) { showToast(`Couldn't update order: ${error.message}`); return; }
-    showToast(`${order.order_number} marked ${STATUS_META[status]?.label.toLowerCase() || status}.`);
-    onReloadProducts && onReloadProducts();
-    await load();
-  };
-
-  const saveBank = async () => {
-    setSavingBank(true);
-    const { error } = await supabase.from("shop_settings").upsert({ key: "eft_details", value: bankDraft.trim(), updated_at: new Date().toISOString() });
-    setSavingBank(false);
-    if (error) { showToast(`Couldn't save: ${error.message}`); return; }
-    showToast(bankDraft.trim() ? "Bank details saved." : "Bank details cleared. They won't show at checkout.");
-    onEftSaved && onEftSaved();
-  };
-
-  if (orders === null) return <Spinner c={c} />;
-  const q = search.trim().toLowerCase();
-  const hasOpenReturn = (o) => returnIsOpen(latestReturn(o.shop_return_requests));
-  const byFilter = filter === "all" ? orders : filter === "returns" ? orders.filter(hasOpenReturn) : filter === "open" ? orders.filter((o) => ADMIN_OPEN_STATUSES.includes(o.status)) : orders.filter((o) => o.status === filter);
-  const filtered = q ? byFilter.filter((o) => [o.order_number, o.buyer_username, o.contact_phone].some((v) => (v || "").toLowerCase().includes(q))) : byFilter;
-  const countFor = (f) => f === "all" ? orders.length : f === "returns" ? orders.filter(hasOpenReturn).length : f === "open" ? orders.filter((o) => ADMIN_OPEN_STATUSES.includes(o.status)).length : orders.filter((o) => o.status === f).length;
-
-  // What can happen next to an order, in the order a parcel moves.
-  const actionsFor = (o) => {
-    switch (o.status) {
-      case "pending_review": return [["paid", "Approve payment", "good"], ["rejected", "Reject", "bad"]];
-      case "whatsapp_sent": return [["paid", "Mark paid", "good"], ["cancelled", "Cancel", "bad"]];
-      case "paid": return [["packed", "Mark packed", "good"], ["cancelled", "Cancel", "bad"]];
-      case "packed": return [["shipped", "Mark shipped", "good"], ["cancelled", "Cancel", "bad"]];
-      case "shipped": return [["delivered", "Mark delivered", "good"]];
-      default: return [];
-    }
-  };
-
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2">
-          <ClipboardList size={20} style={{ color: SHOP_GOLD }} />
-          <h1 className="text-2xl font-extrabold tracking-tight leading-none">Orders</h1>
-        </div>
-        <div className="flex gap-2">
-          <button onClick={() => setDrafting(true)} data-testid="new-order" className="font-body text-xs font-semibold px-3 py-1.5 rounded-full" style={{ background: SHOP_GOLD, color: "#1a1200" }}>+ New order</button>
-          <button onClick={onOpenSales} className="font-body text-xs font-semibold px-3 py-1.5 rounded-full" style={{ background: c.surface, color: c.textDim }}>Sales</button>
-          {isAdmin && <button onClick={onOpenProducts} className="font-body text-xs font-semibold px-3 py-1.5 rounded-full" style={{ background: c.surface, color: c.textDim }}>Products</button>}
-        </div>
-      </div>
-
-      {isAdmin && <>
-      <div className="rounded-xl border mb-4" style={{ background: c.surface, borderColor: c.border }}>
-        <button onClick={() => setBankOpen((v) => !v)} className="w-full flex items-center justify-between px-3 py-2.5 font-body text-sm font-semibold" aria-expanded={bankOpen}>
-          <span>Bank details shown at checkout {!eftDetails && <span className="font-normal" style={{ color: c.red }}>(not set, hidden from shoppers)</span>}</span>
-          {bankOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-        </button>
-        {bankOpen && (
-          <div className="px-3 pb-3 space-y-2">
-            <textarea value={bankDraft} onChange={(e) => setBankDraft(e.target.value)} rows={6}
-              placeholder={"Bank: ...\nAccount name: ...\nAccount number: ...\nBranch code: ...\nReference: your order number"}
-              className="w-full border rounded-lg px-3 py-2.5 font-mono text-xs outline-none" style={{ background: c.bg, borderColor: c.border, color: c.text }} />
-            <button onClick={saveBank} disabled={savingBank} className="font-body text-xs font-semibold px-4 py-2 rounded-full" style={{ background: SHOP_GOLD, color: "#1a1200", opacity: savingBank ? 0.6 : 1 }}>
-              {savingBank ? "Saving..." : "Save bank details"}
-            </button>
-          </div>
-        )}
-      </div>
-
-      <BusinessDetailsPanel business={business} onSaved={onEftSaved} showToast={showToast} c={c} />
-      <MessageTemplatesPanel templates={templates} onSaved={onEftSaved} showToast={showToast} c={c} />
-      <PoliciesPanel policies={policies} onSaved={onEftSaved} showToast={showToast} c={c} />
-      <DiscountCodesPanel showToast={showToast} c={c} />
-      {isAdmin && <AutoDiscountsPanel showToast={showToast} c={c} />}
-      <GiftCardsPanel showToast={showToast} c={c} />
-      {drafting && <DraftOrderModal products={products} onClose={() => setDrafting(false)} onCreated={() => { load(); onReloadProducts && onReloadProducts(); }} showToast={showToast} c={c} />}
-      <TeamPanel showToast={showToast} c={c} />
-      <ActivityLogPanel c={c} />
-
-      <DeliverySettings showToast={showToast} c={c} />
-      </>}
-      <StockAlertsPanel showToast={showToast} c={c} />
-      <QuotesPanel isAdmin={isAdmin} business={business} showToast={showToast} onOrderCreated={load} c={c} />
-
-      <div className="relative mb-3">
-        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: c.textFaint }} />
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by order number, name or phone" aria-label="Search orders"
-          className="w-full border rounded-lg pl-9 pr-3 py-2.5 font-body text-sm outline-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
-      </div>
-
-      <div className="flex gap-1.5 mb-4 overflow-x-auto no-scrollbar">
-        {ADMIN_FILTERS.map(([f, label]) => (
-          <button key={f} onClick={() => setFilter(f)} aria-pressed={filter === f} className="shrink-0 font-body text-xs font-semibold px-3 py-1.5 rounded-full"
-            style={filter === f ? { background: c.text, color: c.bg } : { background: c.surface, color: c.textDim, border: `1px solid ${c.border}` }}>
-            {label} <span style={{ opacity: 0.6 }}>{countFor(f)}</span>
-          </button>
-        ))}
-      </div>
-
-      {filtered.length === 0 ? (
-        <div className="border border-dashed rounded-xl p-8 text-center font-body" style={{ borderColor: c.borderStrong, color: c.textDim }}>No orders here.</div>
-      ) : (
-        <div className="space-y-2.5">
-          {filtered.map((o) => (
-            <div key={o.id} className="rounded-xl p-3 border" style={{ background: c.surface, borderColor: c.border }}>
-              <div className="flex items-center justify-between mb-1">
-                <span className="font-mono text-sm font-bold" style={{ color: SHOP_GOLD }}>{o.order_number}</span>
-                <StatusBadge status={o.status} c={c} />
-              </div>
-              <div className="font-body text-sm font-semibold">{o.buyer_username}</div>
-              <div className="font-body text-xs mb-1.5" style={{ color: c.textFaint }}>
-                {new Date(o.created_at).toLocaleString()} · {o.checkout_method.replace("_", " ")}
-                {o.contact_phone && ` · ${o.contact_phone}`}
-              </div>
-              {(o.shop_order_items || []).map((it) => (
-                <div key={it.id} className="font-body text-xs flex items-center justify-between" style={{ color: c.textDim }}>
-                  <span>{it.qty}x {it.product_name}{it.personalisation && <span className="block" style={{ color: c.text }} data-testid="item-personalisation"><b>Personalised:</b> {it.personalisation}</span>}</span>
-                  <span>{formatMoney(it.qty * it.unit_price)}</span>
-                </div>
-              ))}
-              {o.delivery_note && <div className="font-body text-xs mt-1" style={{ color: c.textFaint }}>Note: {o.delivery_note}</div>}
-              <OrderNotes orderId={o.id} count={noteCounts[o.id] || 0} userId={session?.user?.id} isAdmin={isAdmin} showToast={showToast}
-                onCountChange={(id, n) => setNoteCounts((m) => ({ ...m, [id]: n }))} c={c} />
-              {o.delivery_method && (
-                <div className="font-body text-xs mt-1.5 rounded-lg px-2.5 py-1.5" style={{ background: c.bg, color: c.textDim }}>
-                  {deliverySummary(o)}{Number(o.delivery_fee) > 0 ? ` · ${formatMoney(o.delivery_fee)}` : " · free"}
-                </div>
-              )}
-              <div className="flex items-center justify-between mt-1.5 pt-1.5 border-t" style={{ borderColor: c.border }}>
-                <span className="font-body text-xs font-semibold">{Number(o.gift_card_amount) > 0 ? `To collect (after gift card ${formatMoney(o.gift_card_amount)})` : `Total${Number(o.delivery_fee) > 0 ? " (with delivery)" : ""}`}</span>
-                <span className="font-mono text-sm font-bold">{formatMoney(Number(o.subtotal) - Number(o.discount_amount || 0) + Number(o.delivery_fee || 0) - Number(o.gift_card_amount || 0))}</span>
-              </div>
-              {["packed", "shipped", "delivered"].includes(o.status) && o.delivery_method && o.delivery_method !== "collection" && (
-                <TrackingEditor order={o} showToast={showToast} onSaved={load} c={c} />
-              )}
-
-              {latestReturn(o.shop_return_requests) && (
-                <ReturnAdminPanel key={latestReturn(o.shop_return_requests).id + latestReturn(o.shop_return_requests).status} ret={latestReturn(o.shop_return_requests)}
-                  canRefund={isAdmin} onChanged={(a) => { load(); if (a === "refund") onReloadProducts && onReloadProducts(); }} showToast={showToast} c={c} />
-              )}
-              <div className="flex items-center gap-1.5 mt-2.5 flex-wrap">
-                {o.payment_proof_path && (
-                  <button onClick={() => viewProof(o)} className="font-body text-xs font-semibold px-3 py-1.5 rounded-full" style={{ background: c.surfaceHover, color: c.text }}>View proof</button>
-                )}
-                <DocButtons status={o.status} c={c} packing hasLabel={!!o.delivery_method && o.delivery_method !== "collection"}
-                  onOpen={async (kind) => setDoc({ order: normalizeOrder(o, kind === "receipt" ? await fetchPaidAt(o.id) : null), kind })} />
-                <MessageCustomerButton order={o} business={business} templates={templates} c={c} />
-                {actionsFor(o).map(([status, label, tone]) => (
-                  <button key={status} onClick={() => setStatus(o, status)} className="font-body text-xs font-semibold px-3 py-1.5 rounded-full"
-                    style={tone === "good" ? { background: c.greenSoft, color: c.greenText } : { background: c.redSoft, color: c.red }}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {doc && <OrderDocument order={doc.order} kind={doc.kind} business={business} eftDetails={eftDetails} onClose={() => setDoc(null)} />}
-    </div>
-  );
-}
