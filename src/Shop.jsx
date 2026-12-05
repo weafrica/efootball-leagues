@@ -944,6 +944,7 @@ function DepartmentBrowser({ trust = [], products, departments, categories, load
           </div>
         ) : null;
       })()}
+      {selected === "all" && !q && grouped.length > 0 && (<DepartmentGrid groups={grouped} uncategorizedCount={uncategorized.length} onSelect={selectDept} deptNum={deptNum} c={c} />)}
       {selected === "all" && !query.trim() && (
         <div className="mb-5">
           <ShopHeroBanner compact c={c} cta={signedIn ? "Go through the department you want" : "Start shopping"}
@@ -955,7 +956,7 @@ function DepartmentBrowser({ trust = [], products, departments, categories, load
       )}
       {selected === "all" && !q && <TrustStrip items={trust} c={c} />}
       {selected === "all" && !q && grouped.length > 0 && (
-        <DepartmentStrip groups={grouped} onSelect={selectDept} deptNum={deptNum} c={c} />
+        null
       )}
       {selected === "all" && !q && (() => {
         const deals = products.filter((p) => p.active && (p.preorder || p.stock_qty !== 0) && dealPercent(p) > 0)
@@ -1097,7 +1098,14 @@ function DepartmentBrowser({ trust = [], products, departments, categories, load
                   <button onClick={() => selectDept(dept.id)} className="ml-auto shrink-0 font-body text-sm font-semibold flex items-center gap-0.5" style={{ color: SHOP_GOLD }}>See all <ChevronRight size={15} /></button>
                 </div>
               )}
-              <ProductGrid products={items} loading={false} onOpen={onOpen} onQuickAdd={onQuickAdd} c={c} />
+              <>
+                <ProductGrid products={q ? items : items.slice(0, 6)} loading={false} onOpen={onOpen} onQuickAdd={onQuickAdd} c={c} />
+                {!q && items.length > 6 && (
+                  <button onClick={() => selectDept(dept.id)} className="w-full mt-3 font-body text-sm font-semibold py-2.5 rounded-full border" style={{ background: c.surface, color: c.text, borderColor: c.border }}>
+                    {`See all ${items.length} in ${dept.name}`}
+                  </button>
+                )}
+              </>
             </div>
           ))}
           {uncategorized.length > 0 && (
@@ -1175,6 +1183,40 @@ function DepartmentStrip({ groups, onSelect, deptNum, c }) {
   );
 }
 
+function DepartmentGrid({ groups, uncategorizedCount = 0, onSelect, deptNum, c }) {
+  return (
+    <section id="shop-departments" className="mb-6" aria-label="Shop by department" data-testid="dept-grid">
+      <div className="flex items-baseline justify-between mb-3">
+        <h2 className="font-extrabold tracking-tight text-xl leading-none">Shop by department</h2>
+        <span className="font-body text-xs" style={{ color: c.textFaint }}>{groups.length} departments</span>
+      </div>
+      <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
+        {groups.map(({ dept, items }) => {
+          const photo = items.find((it) => it.image_url)?.image_url;
+          const tint = DEPT_TINTS[((parseInt(deptNum.get(dept.id), 10) || 1) - 1) % DEPT_TINTS.length];
+          return (
+            <button key={dept.id} onClick={() => onSelect(dept.id)} aria-label={`${dept.name}, ${items.length} items`}
+              className="text-left rounded-2xl overflow-hidden relative aspect-square active:scale-[0.97] transition-transform" style={{ background: tint }}>
+              {photo && <ShopThumb src={photo} width={320} alt="" className="absolute inset-0 w-full h-full object-cover" />}
+              <span className="absolute inset-0" style={{ background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.35) 45%, rgba(0,0,0,0) 100%)" }} />
+              <span className="absolute left-0 right-0 bottom-0 p-2">
+                <span className="block text-white font-extrabold text-[12px] leading-tight line-clamp-2" style={{ textShadow: "0 1px 3px rgba(0,0,0,0.6)" }}>{dept.name}</span>
+                <span className="block text-white/85 font-mono text-[10px] mt-0.5">{items.length} item{items.length === 1 ? "" : "s"}</span>
+              </span>
+            </button>
+          );
+        })}
+        {uncategorizedCount > 0 && (
+          <button onClick={() => onSelect("uncategorized")} className="text-left rounded-2xl relative aspect-square border border-dashed flex flex-col justify-end p-2 active:scale-[0.97] transition-transform" style={{ background: c.surface, borderColor: c.borderStrong }}>
+            <LayoutGrid size={16} className="mb-auto" style={{ color: c.textFaint }} />
+            <span className="block font-extrabold text-[12px] leading-tight" style={{ color: c.text }}>Other items</span>
+            <span className="block font-mono text-[10px] mt-0.5" style={{ color: c.textFaint }}>{uncategorizedCount} item{uncategorizedCount === 1 ? "" : "s"}</span>
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
 // "Hoodie, School ,winter" -> ["hoodie", "school", "winter"] (lowercase, no repeats, at most 10).
 export const parseTags = (text) => [...new Set(String(text || "").split(",").map((t) => t.trim().toLowerCase().slice(0, 24)).filter(Boolean))].slice(0, 10);
 
