@@ -970,7 +970,7 @@ function DepartmentBrowser({ trust = [], products, departments, categories, load
       {selected !== "all" && selected !== "uncategorized" && departments.some((d) => d.id === selected) && (() => {
         const dept = departments.find((d) => d.id === selected);
         const num = deptNum.get(dept.id);
-        const tint = DEPT_TINTS[((parseInt(num, 10) || 1) - 1) % DEPT_TINTS.length];
+        const tint = deptTheme(Math.max(0, grouped.findIndex((g) => g.dept.id === dept.id))).gradient;
         const all = products.filter((p) => productDepts(p).includes(dept.id));
         const photos = [...new Set(all.map((it) => toProxiedUrl(it.image_url)).filter(Boolean))].slice(0, 4);
         const from = deptFromPrice(all);
@@ -1183,6 +1183,18 @@ function DepartmentStrip({ groups, onSelect, deptNum, c }) {
   );
 }
 
+// A distinct colour theme per department: hues are spread by the golden angle,
+// so neighbouring departments never look alike however many there are.
+function deptTheme(i) {
+  const h = Math.round((i * 137.508 + 20) % 360);
+  return {
+    solid: `hsl(${h}, 70%, 28%)`,
+    gradient: `linear-gradient(135deg, hsl(${h}, 72%, 42%), hsl(${h}, 75%, 20%))`,
+    overlay: `linear-gradient(to top, hsla(${h}, 75%, 18%, 0.55) 0%, hsla(${h}, 70%, 30%, 0.3) 55%, hsla(${h}, 70%, 45%, 0.35) 100%)`,
+    ring: `hsl(${h}, 85%, 62%)`,
+  };
+}
+
 function DepartmentGrid({ groups, uncategorizedCount = 0, onSelect, deptNum, c }) {
   return (
     <section id="shop-departments" className="mb-6" aria-label="Shop by department" data-testid="dept-grid">
@@ -1191,17 +1203,18 @@ function DepartmentGrid({ groups, uncategorizedCount = 0, onSelect, deptNum, c }
         <span className="font-body text-xs" style={{ color: c.textFaint }}>{groups.length} departments</span>
       </div>
       <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
-        {groups.map(({ dept, items }) => {
+        {groups.map(({ dept, items }, idx) => {
+          const th = deptTheme(idx);
           const photo = items.find((it) => it.image_url)?.image_url;
-          const tint = DEPT_TINTS[((parseInt(deptNum.get(dept.id), 10) || 1) - 1) % DEPT_TINTS.length];
           return (
             <button key={dept.id} onClick={() => onSelect(dept.id)} aria-label={`${dept.name}, ${items.length} items`}
-              className="text-left rounded-2xl overflow-hidden relative aspect-square active:scale-[0.97] transition-transform" style={{ background: tint }}>
+              className="text-left rounded-2xl overflow-hidden relative aspect-square active:scale-[0.97] transition-transform" style={{ background: th.gradient }}>
               {photo && <ShopThumb src={photo} width={320} alt="" className="absolute inset-0 w-full h-full object-cover" />}
-              <span className="absolute inset-0" style={{ background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.35) 45%, rgba(0,0,0,0) 100%)" }} />
-              <span className="absolute left-0 right-0 bottom-0 p-2">
-                <span className="block text-white font-extrabold text-[12px] leading-tight line-clamp-2" style={{ textShadow: "0 1px 3px rgba(0,0,0,0.6)" }}>{dept.name}</span>
-                <span className="block text-white/85 font-mono text-[10px] mt-0.5">{items.length} item{items.length === 1 ? "" : "s"}</span>
+              <span className="absolute inset-0" style={{ background: th.overlay }} />
+              <span className="absolute inset-0 rounded-2xl pointer-events-none" style={{ boxShadow: `inset 0 0 0 2px ${th.ring}` }} />
+              <span className="absolute left-0 right-0 bottom-0 px-2 py-1.5" style={{ background: th.solid }}>
+                <span className="block text-white font-extrabold text-[12px] leading-tight line-clamp-2">{dept.name}</span>
+                <span className="block font-mono text-[10px] mt-0.5" style={{ color: "rgba(255,255,255,0.85)" }}>{items.length} item{items.length === 1 ? "" : "s"}</span>
               </span>
             </button>
           );
