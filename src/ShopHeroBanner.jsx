@@ -91,6 +91,19 @@ export function ShopHeroBanner({ onOpen, c, cta = "Shop now", tagline = "Kits, j
         </div>
         <FeaturedTiles products={products} c={c} />
       </div>
+    <div className="flex items-center gap-3 pl-6 pr-5 py-3" style={{ background: "#0a0e0c", borderTop: "2px solid " + SHOP_GOLD }} data-testid="free-delivery-strip">
+        <svg width="36" height="36" viewBox="0 0 260 260" aria-hidden="true" className="shrink-0">
+          <path d="M80 72 V52 a50 50 0 0 1 100 0 V72" fill="none" stroke="#cfd6d2" strokeWidth="11" strokeLinecap="round" />
+          <polygon points="30,72 80,72 70,240 10,240" fill="#E8A317" />
+          <polygon points="82,72 130,72 130,240 72,240" fill="#D9573B" />
+          <polygon points="132,72 180,72 190,240 132,240" fill="#1FA5A0" />
+          <polygon points="182,72 230,72 250,240 192,240" fill="#E07B1F" />
+        </svg>
+        <div className="min-w-0">
+          <div className="font-extrabold uppercase tracking-tight leading-none text-xl sm:text-2xl" style={{ color: "#f3f1ea" }}><span style={{ color: SHOP_GOLD }}>Free</span> delivery</div>
+          <div className="font-body text-xs sm:text-sm font-semibold mt-1" style={{ color: "#c9c6bd" }}>on the We Africa app</div>
+        </div>
+      </div>
     </section>
   );
 }
