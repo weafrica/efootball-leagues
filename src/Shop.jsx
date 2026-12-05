@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, Suspense, lazy } from "react";
+import { useState, useEffect, useRef, useDeferredValue, Suspense, lazy } from "react";
 import { supabase } from "./supabaseClient";
 import { logActivity } from "./activityLog";
 import { compressImage } from "./utils/imageCompress";
@@ -823,6 +823,9 @@ export function flattenCategoryTree(categories, parentId = null, depth = 0) {
 function DepartmentBrowser({ trust = [], products, departments, categories, loading, signedIn = false, selected, setSelected, catPath, setCatPath, onOpen, onQuickAdd, c }) {
   const [catFilter, setCatFilter] = useState("all"); // "all" | "direct" — within the current tree level
   const [query, setQuery] = useState("");
+  // Typing stays instant: the (heavier) re-filtering of the catalogue runs a beat
+  // behind the keystrokes instead of blocking them. (Hooks stay above any early return.)
+  const deferredQuery = useDeferredValue(query);
   const [sort, setSort] = useState("default");
   const [inStockOnly, setInStockOnly] = useState(false);
   const [onSale, setOnSale] = useState(false);
@@ -852,7 +855,7 @@ function DepartmentBrowser({ trust = [], products, departments, categories, load
     );
   }
 
-  const q = query.trim().toLowerCase();
+  const q = deferredQuery.trim().toLowerCase();
   const deptNameOf = (p) => `${departments.find((d) => d.id === p.department_id)?.name || ""} ${(p.tags || []).join(" ")} ${p.sku || ""} ${p.barcode || ""}`;
   const searched = q ? searchProducts(products, q, deptNameOf) : products;
   let searchable = searched;
@@ -1443,7 +1446,21 @@ function CategoryShowcase({ categories, allCategories, itemsForCat, onSelect, c 
   );
 }
 
+// Big catalogues are drawn a screenful at a time: the first batch appears at
+// once and more are added as the shopper scrolls near the end.
+const GRID_PAGE = 24;
 function ProductGrid({ products, loading, onOpen, onQuickAdd, c }) {
+  const [shown, setShown] = useState(GRID_PAGE);
+  const sentinel = useRef(null);
+  const firstId = products[0]?.id;
+  useEffect(() => { setShown(GRID_PAGE); }, [firstId, products.length]); // a new list (search, department) starts from the top
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || shown >= products.length || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setShown((n) => n + GRID_PAGE); }, { rootMargin: "600px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [shown, products.length]);
   if (loading) return <Spinner c={c} />;
   if (products.length === 0) {
     return (
@@ -1454,7 +1471,7 @@ function ProductGrid({ products, loading, onOpen, onQuickAdd, c }) {
   }
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-      {products.map((p) => {
+      {products.slice(0, shown).map((p) => {
         const canQuickAdd = onQuickAdd && p.active && (p.preorder || p.stock_qty !== 0) && !p.quote_only;
         return (
           <div key={p.id} role="button" tabIndex={0} onClick={() => onOpen(p)}
@@ -1491,6 +1508,13 @@ function ProductGrid({ products, loading, onOpen, onQuickAdd, c }) {
           </div>
         );
       })}
+      {shown < products.length && (
+        <div ref={sentinel} className="col-span-full flex justify-center py-3">
+          <button onClick={() => setShown((n) => n + GRID_PAGE)} className="font-body text-sm font-semibold px-5 py-2 rounded-full" style={{ background: c.surfaceHover, color: c.text }}>
+            Show more ({products.length - shown} left)
+          </button>
+        </div>
+      )}
     </div>
   );
 }
