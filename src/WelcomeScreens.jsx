@@ -1,11 +1,11 @@
 // Two small screens for signed-in people:
-//  - WelcomeGate: the first thing weafrica.co.za shows each visit, even when
-//    already signed in. One tap to carry on, or switch account.
+//  - WelcomeGate: the login page, the first thing weafrica.co.za shows each visit.
+//    Signed out: log in or carry on as a guest. Signed in: "You are logged in".
 //  - AppHub: where a signed-in person with no game username lands. They can
 //    open the shop and the other games straight away; a username is only
 //    asked for when they pick Matchday (the eFootball leagues).
 import React from "react";
-import { ShoppingBag, Crown, Gamepad2, Globe2, BookOpen, Trophy, Dices, LogOut, ArrowRight } from "lucide-react";
+import { ShoppingBag, Crown, Gamepad2, Globe2, BookOpen, Trophy, Dices, LogOut, ArrowRight, Check } from "lucide-react";
 
 const GOLD = "#D4A017";
 
@@ -14,25 +14,46 @@ export function displayNameFor(session, profile) {
   return profile?.efootball_username || meta.full_name || meta.name || session?.user?.email || "your account";
 }
 
-export function WelcomeGate({ c, session, profile, onContinue, onSwitch }) {
+// Full login page, the first thing shown each time the app is opened.
+//  - Signed out: "Log in" with a Google button (or carry on as a guest).
+//  - Signed in: a clear "You are logged in" message with the account, then Continue.
+export function WelcomeGate({ c, session, profile, onContinue, onSwitch, onSignIn, onGuest }) {
+  const loggedIn = !!session;
   const name = displayNameFor(session, profile);
   const avatar = session?.user?.user_metadata?.avatar_url || session?.user?.user_metadata?.picture || null;
   return (
     <div className="min-h-screen flex items-center justify-center px-5" style={{ background: c.bg, color: c.text }} data-testid="welcome-gate">
       <div className="w-full max-w-sm text-center">
         <div className="font-mono text-[11px] uppercase tracking-[0.25em] mb-3" style={{ color: GOLD }}>WeAfrica</div>
-        <h1 className="text-4xl font-extrabold uppercase tracking-tight leading-none mb-2">Welcome back</h1>
+        <h1 className="text-4xl font-extrabold uppercase tracking-tight leading-none mb-2">{loggedIn ? "You are logged in" : "Log in"}</h1>
         <p className="font-body text-sm mb-7" style={{ color: c.textDim }}>Play, shop and compete, all in one place.</p>
         <div className="rounded-2xl p-5 mb-3" style={{ background: c.surface, border: `1px solid ${c.border}` }}>
-          {avatar && <img src={avatar} alt="" referrerPolicy="no-referrer" className="w-14 h-14 rounded-full mx-auto mb-3 object-cover" />}
-          <div className="font-body text-xs mb-1" style={{ color: c.textFaint }}>Signed in as</div>
-          <div className="font-body text-base font-semibold break-words" data-testid="welcome-name">{name}</div>
-          <button onClick={onContinue} data-testid="welcome-continue"
-            className="w-full mt-4 font-body text-sm font-semibold py-3 rounded-full flex items-center justify-center gap-1.5" style={{ background: GOLD, color: "#1a1200" }}>
-            Continue <ArrowRight size={15} />
-          </button>
+          {loggedIn ? (
+            <>
+              <div className="w-10 h-10 rounded-full mx-auto mb-3 flex items-center justify-center" style={{ background: GOLD, color: "#1a1200" }} data-testid="logged-in-tick"><Check size={22} /></div>
+              {avatar && <img src={avatar} alt="" referrerPolicy="no-referrer" className="w-14 h-14 rounded-full mx-auto mb-3 object-cover" />}
+              <div className="font-body text-xs mb-1" style={{ color: c.textFaint }}>Signed in as</div>
+              <div className="font-body text-base font-semibold break-words" data-testid="welcome-name">{name}</div>
+              <button onClick={onContinue} data-testid="welcome-continue"
+                className="w-full mt-4 font-body text-sm font-semibold py-3 rounded-full flex items-center justify-center gap-1.5" style={{ background: GOLD, color: "#1a1200" }}>
+                Continue <ArrowRight size={15} />
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="font-body text-sm mb-4" style={{ color: c.textDim }}>Log in with your Google account to carry on.</div>
+              <button onClick={onSignIn} data-testid="login-google"
+                className="w-full font-body text-sm font-semibold py-3 rounded-full flex items-center justify-center gap-1.5" style={{ background: GOLD, color: "#1a1200" }}>
+                Log in with Google <ArrowRight size={15} />
+              </button>
+            </>
+          )}
         </div>
-        <button onClick={onSwitch} data-testid="welcome-switch" className="font-body text-xs underline" style={{ color: c.textDim }}>Not you? Use a different account</button>
+        {loggedIn ? (
+          <button onClick={onSwitch} data-testid="welcome-switch" className="font-body text-xs underline" style={{ color: c.textDim }}>Not you? Use a different account</button>
+        ) : (
+          <button onClick={onGuest} data-testid="login-guest" className="font-body text-xs underline" style={{ color: c.textDim }}>Just looking? Continue as a guest</button>
+        )}
       </div>
     </div>
   );

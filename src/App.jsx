@@ -3915,9 +3915,15 @@ export default function App() {
   const [welcomeDone, setWelcomeDone] = useState(() => {
     try { if (sessionStorage.getItem("wa_welcome_done") === "1") return true; } catch (e) { /* storage unavailable */ }
     const loc = window.location;
-    return !(loc.pathname === "/" || loc.pathname === "") || loc.search.length > 1 || loc.hash.length > 1;
+    // Coming back from Google after logging in from the login page: show it
+    // again so it can say "You are logged in".
+    try { if (sessionStorage.getItem("wa_login_from_gate") === "1" && (loc.pathname === "/" || loc.pathname === "")) return false; } catch (e) { /* ignore */ }
+    // The installed app launches at "/?source=pwa" (see manifest). That is
+    // still the bare front door, so it must not count as a deep link.
+    const onlyPwaMarker = loc.search === "?source=pwa";
+    return !(loc.pathname === "/" || loc.pathname === "") || (loc.search.length > 1 && !onlyPwaMarker) || loc.hash.length > 1;
   });
-  const finishWelcome = () => { try { sessionStorage.setItem("wa_welcome_done", "1"); } catch (e) { /* ignore */ } setWelcomeDone(true); };
+  const finishWelcome = () => { try { sessionStorage.removeItem("wa_login_from_gate"); sessionStorage.setItem("wa_welcome_done", "1"); } catch (e) { /* ignore */ } setWelcomeDone(true); };
   // A signed-in person with no game username can use the shop and the other
   // games straight away; the username form only appears once they pick Matchday.
   const [wantsMatchdayProfile, setWantsMatchdayProfile] = useState(false);
@@ -8651,8 +8657,11 @@ export default function App() {
   if (session === undefined) {
     return <div className="min-h-screen flex items-center justify-center" style={{ background: THEMES.dark.bg }}><Loader c={THEMES.dark} /></div>;
   }
-  if (session && !welcomeDone) {
-    return <WelcomeGate c={c} session={session} profile={profile} onContinue={finishWelcome} onSwitch={async () => { finishWelcome(); await signOut(); }} />;
+  if (!welcomeDone) {
+    return <WelcomeGate c={c} session={session} profile={profile} onContinue={finishWelcome}
+      onSwitch={async () => { await signOut(); }}
+      onSignIn={() => { try { sessionStorage.setItem("wa_login_from_gate", "1"); } catch (e) { /* ignore */ } signInWithGoogle(true, false); }}
+      onGuest={finishWelcome} />;
   }
   if (!session) {
     return (
