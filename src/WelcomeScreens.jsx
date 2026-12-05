@@ -4,7 +4,7 @@
 //  - AppHub: where a signed-in person with no game username lands. They can
 //    open the shop and the other games straight away; a username is only
 //    asked for when they pick Matchday (the eFootball leagues).
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import { ShoppingBag, Crown, Gamepad2, Globe2, BookOpen, Trophy, Dices, LogOut, ArrowRight, Check } from "lucide-react";
 
 const GOLD = "#D4A017";
@@ -19,9 +19,6 @@ export function displayNameFor(session, profile) {
 //  - Signed in: a clear "You are logged in" message with the account, then Continue.
 export function WelcomeGate({ c, session, profile, onContinue, onSwitch, onSignIn, onGuest }) {
   const loggedIn = !!session;
-  const went = useRef(false);
-  useEffect(() => { if (loggedIn && !went.current) { went.current = true; onContinue(); } }, [loggedIn, onContinue]);
-  if (loggedIn) return <div className="min-h-screen" style={{ background: c.bg }} data-testid="welcome-redirect" />;
   const name = displayNameFor(session, profile);
   const avatar = session?.user?.user_metadata?.avatar_url || session?.user?.user_metadata?.picture || null;
   return (

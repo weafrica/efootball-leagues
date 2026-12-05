@@ -8675,7 +8675,7 @@ export default function App() {
     return <div className="min-h-screen flex items-center justify-center" style={{ background: THEMES.dark.bg }}><Loader c={THEMES.dark} /></div>;
   }
   if (!welcomeDone) {
-    return <WelcomeGate c={c} session={session} profile={profile} onContinue={() => { finishWelcome(); setView("shop"); }}
+    return <WelcomeGate c={c} session={session} profile={profile} onContinue={finishWelcome}
       onSwitch={async () => { await signOut(); }}
       onSignIn={() => { try { sessionStorage.setItem("wa_login_from_gate", "1"); } catch (e) { /* ignore */ } signInWithGoogle(true, false); }}
       onGuest={finishWelcome} />;
