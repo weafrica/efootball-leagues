@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App.jsx";
+import InstallPrompt from "./InstallPrompt.jsx";
 import { ErrorBoundary } from "./ErrorBoundary.jsx";
 import "./index.css";
 
@@ -19,7 +20,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
         <button onClick={() => window.location.reload()} className="text-sm font-semibold px-5 py-2.5 rounded-full border mt-1">Reload</button>
       </div>
     )}>
-      <App />
+      <><App /><InstallPrompt /></>
     </ErrorBoundary>
   </React.StrictMode>
 );
