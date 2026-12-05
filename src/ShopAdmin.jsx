@@ -58,7 +58,7 @@ export function AdminProducts({ products, departments, categories, onReload, onR
   const catById = new Map(categories.map((cat) => [cat.id, cat]));
 
   const saveProduct = async (form, rawFile, extras = {}) => {
-    let image_url = editing?.image_url || null;
+    let image_url = editing?.image_url || null; let mainPhotoFailed = "";
     if (rawFile) {
       // A photo cut out by the background remover is a PNG with transparency:
       // keep it PNG, a JPEG would turn the clear areas black.
@@ -67,12 +67,12 @@ export function AdminProducts({ products, departments, categories, onReload, onR
       const path = `${Date.now()}.${ext}`;
       let publicUrl;
       try {
-        publicUrl = await uploadToR2("shop-photos", path, file);
+        for (let a = 0; a < 4 && !publicUrl; a++) { try { publicUrl = await uploadToR2("shop-photos", path, file); } catch (e2) { mainPhotoFailed = e2.message || String(e2); } }
       } catch (err) {
         showToast(`Couldn't upload image: ${err.message}`);
         return false;
       }
-      image_url = publicUrl;
+      if (publicUrl) image_url = publicUrl;
     }
     const hasVariants = (extras.variants || []).length > 0;
     const payload = { name: form.name, description: form.description || null, price: Number(form.price) || 0, compare_at_price: numOrNull(form.compare_at_price), facebook_url: /^https:\/\//i.test((form.facebook_url || "").trim()) ? form.facebook_url.trim() : null, ...(hasVariants ? {} : { stock_qty: Number(form.stock_qty) || 0 }), active: form.active, image_url, department_id: (extras.departmentIds || [])[0] || null, category_id: mainCategory(extras.categoryIds || [], (extras.departmentIds || [])[0], categories),
@@ -133,7 +133,7 @@ export function AdminProducts({ products, departments, categories, onReload, onR
     let lastPhotoError = "";
     for (const raw of extras.newImages || []) {
       let saved = false;
-      for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+      for (let attempt = 0; attempt < 4 && !saved; attempt++) {
         try {
           const isPng = (raw.name || "").startsWith("nobg-");
           const file2 = await compressImage(raw, { maxDimension: 1000, quality: 0.85, mimeType: isPng ? "image/png" : "image/jpeg" });
@@ -146,10 +146,11 @@ export function AdminProducts({ products, departments, categories, onReload, onR
       }
       if (!saved) failedPhotos.push(raw.name || "photo");
     }
-    if (failedPhotos.length) {
-      showToast(`Product saved, but ${failedPhotos.length} extra photo${failedPhotos.length > 1 ? "s" : ""} didn't upload (${lastPhotoError}). Open the product and add ${failedPhotos.length > 1 ? "them" : "it"} again.`);
+    if (failedPhotos.length || mainPhotoFailed) {
+      const nFail = failedPhotos.length + (mainPhotoFailed ? 1 : 0);
+      showToast(`Product saved, but ${nFail} photo${nFail > 1 ? "s" : ""} didn't upload (${lastPhotoError || mainPhotoFailed}). Open the product and add ${nFail > 1 ? "them" : "it"} again.`);
       await onReload();
-      return false;
+      return true;
     }
     showToast(editing?.id ? "Product updated." : "Product added.");
     await onReload();

@@ -84,6 +84,7 @@ function loadImage(file) {
     const img = new Image();
     img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
     img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+    setTimeout(() => { URL.revokeObjectURL(url); reject(new Error("image load timed out")); }, 20000);
     img.src = url;
   });
 }

@@ -32,12 +32,12 @@ const KNOWN_BUCKETS = new Set([
 // timeout via withTimeout wrapping the whole thing, not each leg
 // separately — minting is near-instant, so in practice the timeout is
 // almost entirely budget for the PUT.
-const UPLOAD_TIMEOUT_MS = 110000; // covers up to MAX_TRIES attempts
+const UPLOAD_TIMEOUT_MS = 600000; // covers up to MAX_TRIES attempts
 
 const FRIENDLY = "Couldn't upload the photo. Check your connection and try again.";
-const DIRECT_TIMEOUT_MS = 12000; // the direct-to-R2 leg: if this network can't reach R2 quickly, stop waiting
-const TRY_TIMEOUT_MS = 25000; // per request: a stalled connection fails fast and gets retried
-const MAX_TRIES = 3;
+const DIRECT_TIMEOUT_MS = 40000; // the direct-to-R2 leg: if this network can't reach R2 quickly, stop waiting
+const TRY_TIMEOUT_MS = 90000; // per request: a stalled connection fails fast and gets retried
+const MAX_TRIES = 6;
 
 // fetch that gives up after TRY_TIMEOUT_MS instead of hanging on a bad signal.
 async function timedFetch(url, opts, ms = TRY_TIMEOUT_MS) {
@@ -98,12 +98,27 @@ async function attemptUpload(pathname, file, contentType) {
   return uploadViaServer(pathname, file, contentType);
 }
 
+// Wait while the device is offline or the app is in the background (an installed
+// app is paused by the phone then), instead of burning an attempt on a dead connection.
+function waitUntilReady(maxMs = 300000) {
+  const ready = () => (typeof navigator === "undefined" || navigator.onLine !== false) && (typeof document === "undefined" || !document.hidden);
+  if (ready()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let t;
+    const cleanup = () => { clearTimeout(t); window.removeEventListener("online", done); document.removeEventListener("visibilitychange", done); };
+    const done = () => { if (!ready()) return; cleanup(); resolve(); };
+    t = setTimeout(() => { cleanup(); resolve(); }, maxMs);
+    window.addEventListener("online", done);
+    document.addEventListener("visibilitychange", done);
+  });
+}
 async function uploadToR2Inner(bucket, path, file, contentType) {
   const pathname = `${bucket}/${path}`;
   const resolvedContentType = contentType || file.type || "application/octet-stream";
   let lastErr;
   for (let i = 0; i < MAX_TRIES; i++) {
     try {
+      await waitUntilReady();
       return await attemptUpload(pathname, file, resolvedContentType);
     } catch (e) {
       lastErr = e;
