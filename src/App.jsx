@@ -3924,23 +3924,6 @@ export default function App() {
     return !(loc.pathname === "/" || loc.pathname === "") || (loc.search.length > 1 && !onlyPwaMarker) || loc.hash.length > 1;
   });
   const finishWelcome = () => { try { sessionStorage.removeItem("wa_login_from_gate"); sessionStorage.setItem("wa_welcome_done", "1"); } catch (e) { /* ignore */ } setWelcomeDone(true); };
-  // The installed app often isn't reloaded when reopened, it just wakes up
-  // where it was (straight inside Matchday). So when it comes back after
-  // being away for 2+ minutes, show the login page again.
-  useEffect(() => {
-    if (!isStandalone) return;
-    let hiddenAt = null;
-    const onVis = () => {
-      if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
-      if (hiddenAt && Date.now() - hiddenAt >= 2 * 60 * 1000) {
-        try { sessionStorage.removeItem("wa_welcome_done"); } catch (e) { /* ignore */ }
-        setWelcomeDone(false);
-      }
-      hiddenAt = null;
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, [isStandalone]);
   // A signed-in person with no game username can use the shop and the other
   // games straight away; the username form only appears once they pick Matchday.
   const [wantsMatchdayProfile, setWantsMatchdayProfile] = useState(false);
