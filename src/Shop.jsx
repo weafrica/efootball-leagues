@@ -1664,25 +1664,8 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
   const [deliveryMethod, setDeliveryMethod] = useState("");
   const [addr, setAddr] = useState({ street: "", suburb: "", city: "", province: "", postal_code: "" });
   const [point, setPoint] = useState("");
-  const [saveAddr, setSaveAddr] = useState(true);
-  const [hasSavedAddr, setHasSavedAddr] = useState(false);
   const [discount, setDiscount] = useState(null); // { code, amount } once applied
   const [gift, setGift] = useState(null); // { code, balance } once a gift card is applied
-
-  // Signed-in shoppers: pre-fill the address (and phone) they saved last time.
-  const userId = session?.user?.id;
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    (async () => {
-      const { data } = await supabase.from("shop_saved_addresses").select("street, suburb, city, province, postal_code, phone").eq("user_id", userId).maybeSingle();
-      if (cancelled || !data) return;
-      setHasSavedAddr(true);
-      setAddr((cur) => (Object.values(cur).some((v) => v) ? cur : { street: data.street || "", suburb: data.suburb || "", city: data.city || "", province: data.province || "", postal_code: data.postal_code || "" }));
-      if (data.phone) setContactPhone((cur) => cur || data.phone);
-    })();
-    return () => { cancelled = true; };
-  }, [userId]);
 
   const cartKey = cart.map((it) => `${it.productId}:${it.variantId || ""}:${it.qty}`).join(",");
   useEffect(() => {
@@ -1744,10 +1727,6 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
     if (error) {
       onStockChanged && onStockChanged(); // stock may have changed under the shopper
       return { error: /stock_qty_check/.test(error.message || "") ? "Some items in your cart just sold out. Please check your cart and try again." : error.message };
-    }
-    if (userId && saveAddr && deliveryMethod === "courier" && addr.street.trim()) {
-      // Best effort: never let a failed save get in the way of a placed order.
-      try { await supabase.from("shop_saved_addresses").upsert({ user_id: userId, ...addr, phone: contactPhone.trim() || null, updated_at: new Date().toISOString() }); } catch (e) { /* ignore */ }
     }
     return { order: data };
   };
@@ -1921,12 +1900,6 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
                   autoComplete={k === "postal_code" ? "postal-code" : k === "street" ? "street-address" : undefined} inputMode={k === "postal_code" ? "numeric" : undefined}
                   className={`border rounded-lg px-3 py-2.5 font-body text-sm outline-none ${span === 2 ? "col-span-2" : ""}`} style={{ background: c.surface, borderColor: c.border, color: c.text }} />
               ))}
-              {userId && (
-                <label className="col-span-2 flex items-center gap-2 font-body text-xs cursor-pointer" style={{ color: c.textDim }}>
-                  <input type="checkbox" checked={saveAddr} onChange={(e) => setSaveAddr(e.target.checked)} aria-label="Save this address for next time" />
-                  {hasSavedAddr ? "Update my saved address with this one" : "Save this address for next time"}
-                </label>
-              )}
             </div>
           )}
           {(deliveryMethod === "pudo" || deliveryMethod === "paxi") && (
