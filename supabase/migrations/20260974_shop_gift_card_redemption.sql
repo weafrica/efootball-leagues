@@ -45,9 +45,10 @@ begin
   if position(v_old in v) = 0 then raise exception 'place_shop_order patch 1 failed'; end if;
   v := replace(v, v_old, 'p_discount_code text DEFAULT NULL::text, p_gift_code text DEFAULT NULL::text)');
 
-  v_old := E'  v_vname text;\nbegin';
+  -- Match just the declaration: 20260966 leaves a trailing comment on that line, which broke the old exact match on a fresh database.
+  v_old := E'  v_vname text;';
   if position(v_old in v) = 0 then raise exception 'place_shop_order patch 2 failed'; end if;
-  v := replace(v, v_old, E'  v_vname text;\n  v_gcode text := upper(btrim(coalesce(p_gift_code, '''')));\n  v_card public.shop_gift_cards;\n  v_gift numeric := 0;\n  v_due numeric;\nbegin');
+  v := replace(v, v_old, E'  v_vname text;\n  v_gcode text := upper(btrim(coalesce(p_gift_code, '''')));\n  v_card public.shop_gift_cards;\n  v_gift numeric := 0;\n  v_due numeric;');
 
   v_old := E'  if p_method = ''manual_proof'' and coalesce(p_proof_path, '''') = '''' then\n    raise exception ''Attach your proof of payment.'' using errcode = ''22023'';\n  end if;\n';
   if position(v_old in v) = 0 then raise exception 'place_shop_order patch 3 failed'; end if;
