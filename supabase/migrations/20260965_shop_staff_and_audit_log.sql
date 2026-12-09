@@ -48,9 +48,17 @@ drop policy if exists "returns team read" on public.shop_return_requests;
 create policy "returns team read" on public.shop_return_requests for select using (public.is_shop_team());
 drop policy if exists "stock alerts team" on public.shop_stock_alerts;
 create policy "stock alerts team" on public.shop_stock_alerts for all using (public.is_shop_team()) with check (public.is_shop_team());
-drop policy if exists "shop_proofs_team_read" on storage.objects;
-create policy "shop_proofs_team_read" on storage.objects for select
-  using (bucket_id = 'shop-payment-proofs' and public.is_shop_team());
+-- The storage tables only exist once the storage service has started, which on a
+-- brand-new test database happens AFTER migrations run — so skip when absent.
+do $$
+begin
+  if to_regclass('storage.objects') is not null then
+    drop policy if exists "shop_proofs_team_read" on storage.objects;
+    create policy "shop_proofs_team_read" on storage.objects for select
+      using (bucket_id = 'shop-payment-proofs' and public.is_shop_team());
+  end if;
+end
+$$;
 
 -- ── Audit log ───────────────────────────────────────────────────────────
 create table if not exists public.shop_audit_log (
