@@ -1,6 +1,6 @@
 // Admin-only screens (products, departments, orders, delivery settings), split
 // out of Shop.jsx so shoppers never download them. Loaded on demand by Shop.jsx.
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { supabase } from "./supabaseClient";
 import { compressImage } from "./utils/imageCompress";
 import { toProxiedUrl } from "./utils/mediaUrl";
@@ -20,6 +20,7 @@ import DraftOrderModal from "./ShopDraftOrder.jsx";
 import { OrderDocument, BusinessDetailsPanel, normalizeOrder, fetchPaidAt } from "./ShopDocuments.jsx";
 import { ArrowLeft, X, Plus, Trash2, Upload, CheckCircle2, Package, Search, ClipboardList, Image as ImageIcon, LayoutGrid, ChevronUp, ChevronDown, Facebook, Wand2, Layers } from "lucide-react";
 import BulkAddModal from "./ShopBulkAdd.jsx";
+import { putDraft, delDraft, listDrafts } from "./shopDraftStore.js";
 import { CURRENCY_PREFIX, DocButtons, SHOP_GOLD, SHOP_ORDER_SELECT, STATUS_META, Spinner, StatusBadge, categoryChildren, categoryDescendantIds, categoryPathName, deliverySummary, flattenCategoryTree, formatMoney, numOrNull, parseTags, productCats, productDepts, productPhotos } from "./Shop.jsx";
 
 // The category saved in the legacy single column: prefer one inside the main department.
@@ -46,6 +47,30 @@ export function AdminProducts({ products, departments, categories, onReload, onR
   const [editing, setEditing] = useState(null); // product being edited, or {} for new
   const [managingDepts, setManagingDepts] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [resume, setResume] = useState(null); // { draft, autoSubmit } when reopening unsaved work
+  const [draftNotes, setDraftNotes] = useState([]); // unsaved drafts offered back to the admin
+  const draftsChecked = useRef(false);
+  const refreshDrafts = async () => setDraftNotes(await listDrafts());
+  const openFresh = async (p) => { await delDraft(p.id || "new"); setDraftNotes((ds) => ds.filter((d) => d.key !== (p.id || "new"))); setResume(null); setEditing(p); };
+  const openDraft = (d, autoSubmit = false) => {
+    const p = d.productId ? (products || []).find((x) => x.id === d.productId) : {};
+    if (!p) { delDraft(d.key); refreshDrafts(); return; } // the product was deleted since
+    setResume({ draft: d, autoSubmit }); setEditing(p);
+  };
+  // Once, when the products screen first opens: finish any save that was
+  // interrupted, and offer back anything that was never saved.
+  useEffect(() => {
+    if (products === null || draftsChecked.current) return;
+    draftsChecked.current = true;
+    (async () => {
+      const all = await listDrafts();
+      const live = all.filter((d) => !d.productId || products.some((x) => x.id === d.productId));
+      for (const d of all) if (!live.includes(d)) delDraft(d.key);
+      const pending = live.find((d) => d.status === "pending");
+      setDraftNotes(live.filter((d) => d !== pending));
+      if (pending) openDraft(pending, true);
+    })();
+  }, [products]);
   const [query, setQuery] = useState("");
   const [stockFilter, setStockFilter] = useState("all"); // all | low | out
 
@@ -60,8 +85,14 @@ export function AdminProducts({ products, departments, categories, onReload, onR
   const catById = new Map(categories.map((cat) => [cat.id, cat]));
 
   const saveProduct = async (form, rawFile, extras = {}) => {
-    let image_url = editing?.image_url || null; let mainPhotoFailed = "";
-    if (rawFile) {
+    // `progress` remembers what already reached the server, so a retry (automatic,
+    // or after a page refresh) carries on from there instead of starting over or
+    // creating a second copy of the product.
+    const progress = extras.progress || { createdId: null, coreDone: false, mainDone: false, mainUrl: null, doneExtras: [], lastError: "" };
+    const persist = () => { try { extras.onProgress?.(); } catch { /* ignore */ } };
+    const say = (m) => { progress.lastError = m; showToast(m); };
+    let image_url = progress.mainUrl || editing?.image_url || null; let mainPhotoFailed = "";
+    if (rawFile && !progress.mainDone) {
       // A photo cut out by the background remover is a PNG with transparency:
       // keep it PNG, a JPEG would turn the clear areas black.
       const file = await compressImage(rawFile, { maxDimension: 1000, quality: 0.85, mimeType: rawFile.name.startsWith("nobg-") ? "image/png" : "image/jpeg" });
@@ -69,73 +100,79 @@ export function AdminProducts({ products, departments, categories, onReload, onR
       const path = `${Date.now()}.${ext}`;
       let publicUrl;
       try {
-        for (let a = 0; a < 4 && !publicUrl; a++) { try { publicUrl = await uploadToR2("shop-photos", path, file); } catch (e2) { mainPhotoFailed = e2.message || String(e2); } }
+        for (let a = 0; a < 2 && !publicUrl; a++) { try { publicUrl = await uploadToR2("shop-photos", path, file); } catch (e2) { mainPhotoFailed = e2.message || String(e2); } }
       } catch (err) {
-        showToast(`Couldn't upload image: ${err.message}`);
+        say(`Couldn't upload image: ${err.message}`);
         return false;
       }
-      if (publicUrl) image_url = publicUrl;
+      if (publicUrl) { image_url = publicUrl; progress.mainDone = true; progress.mainUrl = publicUrl; persist(); }
     }
     const hasVariants = (extras.variants || []).length > 0;
     const payload = { name: form.name, description: form.description || null, price: Number(form.price) || 0, compare_at_price: numOrNull(form.compare_at_price), facebook_url: /^https:\/\//i.test((form.facebook_url || "").trim()) ? form.facebook_url.trim() : null, ...(hasVariants ? {} : { stock_qty: Number(form.stock_qty) || 0 }), active: form.active, image_url, department_id: (extras.departmentIds || [])[0] || null, category_id: mainCategory(extras.categoryIds || [], (extras.departmentIds || [])[0], categories),
       exclude_from_catalogue: !!form.exclude_from_catalogue || !!form.quote_only, quote_only: !!form.quote_only, tags: parseTags(form.tags), sku: (form.sku || "").trim() || null, preorder: !!form.preorder, preorder_note: form.preorder ? ((form.preorder_note || "").trim() || null) : null, barcode: (form.barcode || "").trim() || null,
       personalisable: !!form.personalisable, personalise_label: form.personalisable ? ((form.personalise_label || "").trim() || null) : null,
       weight_kg: numOrNull(form.weight_kg), length_cm: numOrNull(form.length_cm), width_cm: numOrNull(form.width_cm), height_cm: numOrNull(form.height_cm) };
-    let productId = editing?.id;
+    let productId = editing?.id || progress.createdId;
     let error;
     if (productId) {
       ({ error } = await supabase.from("shop_products").update(payload).eq("id", productId));
     } else {
       const res = await supabase.from("shop_products").insert(hasVariants ? { ...payload, stock_qty: 0 } : payload).select("id").single();
-      error = res.error; productId = res.data?.id;
+      error = res.error; productId = res.data?.id; if (productId) { progress.createdId = productId; persist(); }
     }
-    if (error) { showToast(/shop_products_sku_uniq/.test(error.message) ? "That SKU is already used by another product." : `Couldn't save product: ${error.message}`); return false; }
+    if (error) { say(/shop_products_sku_uniq/.test(error.message) ? "That SKU is already used by another product." : `Couldn't save product: ${error.message}`); return false; }
 
-    // Every department and category the product is listed under.
-    const deptRows = (extras.departmentIds || []).map((id) => ({ product_id: productId, department_id: id }));
-    const catRows = (extras.categoryIds || []).map((id) => ({ product_id: productId, category_id: id }));
-    for (const [table, rows] of [["shop_product_departments", deptRows], ["shop_product_categories", catRows]]) {
-      const { error: e1 } = await supabase.from(table).delete().eq("product_id", productId);
-      if (e1) { showToast(`Product saved, but updating where it is listed failed: ${e1.message}`); return false; }
-      if (rows.length) {
-        const { error: e2 } = await supabase.from(table).insert(rows);
-        if (e2) { showToast(`Product saved, but updating where it is listed failed: ${e2.message}`); return false; }
-      }
-    }
-
-    // Options, quantity prices and extra photos.
-    const fail = (what, e) => { showToast(`Product saved, but ${what} failed: ${e.message}`); return false; };
-    const keepVar = (extras.variants || []).filter((v) => v.id).map((v) => v.id);
-    const oldVar = (editing?.variants || []).map((v) => v.id).filter((id) => !keepVar.includes(id));
-    if (oldVar.length) { const { error: e } = await supabase.from("shop_product_variants").delete().in("id", oldVar); if (e) return fail("removing options", e); }
-    let pos = 0;
-    for (const v of extras.variants || []) {
-      const row = { product_id: productId, name: v.name.trim(), price: numOrNull(v.price), stock_qty: Math.max(0, Number(v.stock_qty) || 0), active: v.active !== false, position: pos++ };
-      const { error: e } = v.id ? await supabase.from("shop_product_variants").update(row).eq("id", v.id) : await supabase.from("shop_product_variants").insert(row);
-      if (e) return fail("saving options", e);
-    }
-    if (editing?.id) { const { error: e } = await supabase.from("shop_price_breaks").delete().eq("product_id", productId); if (e) return fail("quantity prices", e); }
-    const breakRows = (extras.breaks || []).filter((b) => Number(b.min_qty) >= 2 && b.unit_price !== "" && b.unit_price != null)
-      .map((b) => ({ product_id: productId, min_qty: Math.floor(Number(b.min_qty)), unit_price: Number(b.unit_price) }));
-    if (breakRows.length) { const { error: e } = await supabase.from("shop_price_breaks").insert(breakRows); if (e) return fail("quantity prices", e); }
-    if (extras.bundle) {
-      if (editing?.id || extras.bundle.length) { const { error: e } = await supabase.from("shop_bundle_items").delete().eq("bundle_id", productId); if (e) return fail("bundle contents", e); }
-      const seen = new Set();
-      const rows = extras.bundle.filter((b) => b.product_id !== productId && !seen.has(b.product_id) && seen.add(b.product_id))
-        .map((b) => ({ bundle_id: productId, product_id: b.product_id, qty: Math.min(99, Math.floor(Number(b.qty))) }));
-      if (rows.length) { const { error: e } = await supabase.from("shop_bundle_items").insert(rows); if (e) return fail("bundle contents", e); }
-    }
     const keepImg = (extras.keptImages || []).map((i) => i.id);
-    const oldImg = (editing?.images || []).map((i) => i.id).filter((id) => !keepImg.includes(id));
-    if (oldImg.length) { const { error: e } = await supabase.from("shop_product_images").delete().in("id", oldImg); if (e) return fail("removing photos", e); }
+    if (!progress.coreDone) {
+      // Every department and category the product is listed under.
+      const deptRows = (extras.departmentIds || []).map((id) => ({ product_id: productId, department_id: id }));
+      const catRows = (extras.categoryIds || []).map((id) => ({ product_id: productId, category_id: id }));
+      for (const [table, rows] of [["shop_product_departments", deptRows], ["shop_product_categories", catRows]]) {
+        const { error: e1 } = await supabase.from(table).delete().eq("product_id", productId);
+        if (e1) { say(`Product saved, but updating where it is listed failed: ${e1.message}`); return false; }
+        if (rows.length) {
+          const { error: e2 } = await supabase.from(table).insert(rows);
+          if (e2) { say(`Product saved, but updating where it is listed failed: ${e2.message}`); return false; }
+        }
+      }
+
+      // Options, quantity prices and extra photos.
+      const fail = (what, e) => { say(`Product saved, but ${what} failed: ${e.message}`); return false; };
+      const keepVar = (extras.variants || []).filter((v) => v.id).map((v) => v.id);
+      if (!editing?.id) await supabase.from("shop_product_variants").delete().eq("product_id", productId); // a retry of a new product must not double its options
+      const oldVar = (editing?.variants || []).map((v) => v.id).filter((id) => !keepVar.includes(id));
+      if (oldVar.length) { const { error: e } = await supabase.from("shop_product_variants").delete().in("id", oldVar); if (e) return fail("removing options", e); }
+      let pos = 0;
+      for (const v of extras.variants || []) {
+        const row = { product_id: productId, name: v.name.trim(), price: numOrNull(v.price), stock_qty: Math.max(0, Number(v.stock_qty) || 0), active: v.active !== false, position: pos++ };
+        const { error: e } = v.id ? await supabase.from("shop_product_variants").update(row).eq("id", v.id) : await supabase.from("shop_product_variants").insert(row);
+        if (e) return fail("saving options", e);
+      }
+      if (editing?.id || progress.createdId) { const { error: e } = await supabase.from("shop_price_breaks").delete().eq("product_id", productId); if (e) return fail("quantity prices", e); }
+      const breakRows = (extras.breaks || []).filter((b) => Number(b.min_qty) >= 2 && b.unit_price !== "" && b.unit_price != null)
+        .map((b) => ({ product_id: productId, min_qty: Math.floor(Number(b.min_qty)), unit_price: Number(b.unit_price) }));
+      if (breakRows.length) { const { error: e } = await supabase.from("shop_price_breaks").insert(breakRows); if (e) return fail("quantity prices", e); }
+      if (extras.bundle) {
+        if (editing?.id || progress.createdId || extras.bundle.length) { const { error: e } = await supabase.from("shop_bundle_items").delete().eq("bundle_id", productId); if (e) return fail("bundle contents", e); }
+        const seen = new Set();
+        const rows = extras.bundle.filter((b) => b.product_id !== productId && !seen.has(b.product_id) && seen.add(b.product_id))
+          .map((b) => ({ bundle_id: productId, product_id: b.product_id, qty: Math.min(99, Math.floor(Number(b.qty))) }));
+        if (rows.length) { const { error: e } = await supabase.from("shop_bundle_items").insert(rows); if (e) return fail("bundle contents", e); }
+      }
+      const oldImg = (editing?.images || []).map((i) => i.id).filter((id) => !keepImg.includes(id));
+      if (oldImg.length) { const { error: e } = await supabase.from("shop_product_images").delete().in("id", oldImg); if (e) return fail("removing photos", e); }
+      progress.coreDone = true; persist();
+    }
     let ipos = keepImg.length;
     // One bad photo must not stop the rest: each gets a second attempt, and the
     // ones that still fail are reported together after the others are saved.
     const failedPhotos = [];
     let lastPhotoError = "";
     for (const raw of extras.newImages || []) {
+      const photoKey = `${raw.name}|${raw.size}|${raw.lastModified}`;
+      if (progress.doneExtras.includes(photoKey)) { ipos++; continue; } // already on the server from an earlier try
       let saved = false;
-      for (let attempt = 0; attempt < 4 && !saved; attempt++) {
+      for (let attempt = 0; attempt < 2 && !saved; attempt++) {
         try {
           const isPng = (raw.name || "").startsWith("nobg-");
           const file2 = await compressImage(raw, { maxDimension: 1000, quality: 0.85, mimeType: isPng ? "image/png" : "image/jpeg" });
@@ -143,18 +180,18 @@ export function AdminProducts({ products, departments, categories, onReload, onR
           const url = await uploadToR2("shop-photos", `${Date.now()}-${ipos}-${attempt}.${ext2}`, file2);
           const { error: e } = await supabase.from("shop_product_images").insert({ product_id: productId, url, position: ipos });
           if (e) throw e;
-          ipos++; saved = true;
+          ipos++; saved = true; progress.doneExtras.push(photoKey); persist();
         } catch (err) { lastPhotoError = err.message || String(err); }
       }
       if (!saved) failedPhotos.push(raw.name || "photo");
     }
     if (failedPhotos.length || mainPhotoFailed) {
       const nFail = failedPhotos.length + (mainPhotoFailed ? 1 : 0);
-      showToast(`Product saved, but ${nFail} photo${nFail > 1 ? "s" : ""} didn't upload (${lastPhotoError || mainPhotoFailed}). Open the product and add ${nFail > 1 ? "them" : "it"} again.`);
+      say(`Product saved, but ${nFail} photo${nFail > 1 ? "s" : ""} didn't upload (${lastPhotoError || mainPhotoFailed}).`);
       await onReload();
-      return true;
+      return false; // not finished: the form keeps the photos and tries again on its own
     }
-    showToast(editing?.id ? "Product updated." : "Product added.");
+    say(editing?.id ? "Product updated." : "Product added.");
     await onReload();
     return true;
   };
@@ -206,8 +243,18 @@ export function AdminProducts({ products, departments, categories, onReload, onR
         ))}
       </div>
 
+      {draftNotes.map((d) => (
+        <div key={d.key} data-testid="draft-banner" className="mb-3 rounded-xl p-3 flex items-center gap-2 font-body text-xs" style={{ background: c.surface, border: `1px solid ${SHOP_GOLD}`, color: c.textDim }}>
+          <div className="min-w-0 flex-1">
+            <b style={{ color: c.text }}>Unsaved {d.productId ? "changes to" : "new product"}: {d.name || "Untitled"}</b>
+            <div>{d.status === "pending" ? "A save didn't finish." : "You didn't save this."} Kept on this device.</div>
+          </div>
+          <button onClick={() => openDraft(d, d.status === "pending")} className="font-semibold px-3 py-1.5 rounded-full shrink-0" style={{ background: SHOP_GOLD, color: "#1a1200" }}>{d.status === "pending" ? "Finish saving" : "Continue"}</button>
+          <button onClick={async () => { await delDraft(d.key); refreshDrafts(); }} className="font-semibold px-3 py-1.5 rounded-full shrink-0" style={{ background: c.surfaceHover, color: c.text }}>Discard</button>
+        </div>
+      ))}
       <div className="flex gap-2 mb-4">
-        <button onClick={() => setEditing({})} className="flex-1 font-body text-sm font-semibold py-2.5 rounded-full flex items-center justify-center gap-1.5" style={{ background: SHOP_GOLD, color: "#1a1200" }}>
+        <button onClick={() => openFresh({})} className="flex-1 font-body text-sm font-semibold py-2.5 rounded-full flex items-center justify-center gap-1.5" style={{ background: SHOP_GOLD, color: "#1a1200" }}>
         <Plus size={15} /> Add product
       </button>
         <button onClick={() => setBulkOpen(true)} data-testid="bulk-open" className="font-body text-sm font-semibold px-4 py-2.5 rounded-full flex items-center justify-center gap-1.5" style={{ background: c.surfaceHover, color: c.text }}><Layers size={15} /> Bulk add</button>
@@ -236,49 +283,52 @@ export function AdminProducts({ products, departments, categories, onReload, onR
                 })()}
               </div>
             </div>
-            <button onClick={() => setEditing(p)} className="font-body text-[11px] font-semibold px-2.5 py-1.5 rounded-full shrink-0" style={{ background: c.surfaceHover, color: c.text }}>Edit</button>
+            <button onClick={() => openFresh(p)} className="font-body text-[11px] font-semibold px-2.5 py-1.5 rounded-full shrink-0" style={{ background: c.surfaceHover, color: c.text }}>Edit</button>
             <button onClick={() => deleteProduct(p)} className="w-7 h-7 flex items-center justify-center rounded-full shrink-0" style={{ color: c.red }}><Trash2 size={13} /></button>
           </div>
         ))}
       </div>
 
-      {editing && <ProductFormModal product={editing} allProducts={products} departments={departments} categories={categories} onClose={() => setEditing(null)} onSave={saveProduct} c={c} />}
+      {editing && <ProductFormModal key={editing.id || "new"} product={editing} allProducts={products} departments={departments} categories={categories} onClose={() => { setEditing(null); setResume(null); setTimeout(refreshDrafts, 400); }} onSave={saveProduct} draft={resume?.draft || null} autoSubmit={!!resume?.autoSubmit} c={c} />}
     </div>
   );
 }
 
-function ProductFormModal({ product, allProducts = [], departments, categories, onClose, onSave, c }) {
-  const [name, setName] = useState(product.name || "");
-  const [description, setDescription] = useState(product.description || "");
-  const [price, setPrice] = useState(product.price ?? "");
-  const [stockQty, setStockQty] = useState(product.stock_qty ?? 0);
-  const [active, setActive] = useState(product.active ?? true);
-  const [deptIds, setDeptIds] = useState(productDepts(product));
-  const [catIds, setCatIds] = useState(productCats(product));
+function ProductFormModal({ product, allProducts = [], departments, categories, onClose, onSave, draft = null, autoSubmit = false, c }) {
+  // A saved draft (from a failed save, refresh or accidental close) takes the place of the stored product.
+  const D = draft?.snap || null;
+  const init = (key, fallback) => (D && key in D ? D[key] : fallback);
+  const [name, setName] = useState(init("name", product.name || ""));
+  const [description, setDescription] = useState(init("description", product.description || ""));
+  const [price, setPrice] = useState(init("price", product.price ?? ""));
+  const [stockQty, setStockQty] = useState(init("stockQty", product.stock_qty ?? 0));
+  const [active, setActive] = useState(init("active", product.active ?? true));
+  const [deptIds, setDeptIds] = useState(init("deptIds", productDepts(product)));
+  const [catIds, setCatIds] = useState(init("catIds", productCats(product)));
   const [removerSource, setRemoverSource] = useState(null); // { kind: "main" | number (index in newImages), source }
-  const [excludeCatalogue, setExcludeCatalogue] = useState(!!product.exclude_from_catalogue);
-  const [quoteOnly, setQuoteOnly] = useState(!!product.quote_only);
-  const [personalisable, setPersonalisable] = useState(!!product.personalisable);
-  const [personaliseLabel, setPersonaliseLabel] = useState(product.personalise_label ?? "");
-  const [tagsText, setTagsText] = useState((product.tags || []).join(", "));
-  const [bundle, setBundle] = useState((product.bundle || []).map((b) => ({ product_id: b.product_id, qty: b.qty })));
+  const [excludeCatalogue, setExcludeCatalogue] = useState(init("excludeCatalogue", !!product.exclude_from_catalogue));
+  const [quoteOnly, setQuoteOnly] = useState(init("quoteOnly", !!product.quote_only));
+  const [personalisable, setPersonalisable] = useState(init("personalisable", !!product.personalisable));
+  const [personaliseLabel, setPersonaliseLabel] = useState(init("personaliseLabel", product.personalise_label ?? ""));
+  const [tagsText, setTagsText] = useState(init("tagsText", (product.tags || []).join(", ")));
+  const [bundle, setBundle] = useState(init("bundle", (product.bundle || []).map((b) => ({ product_id: b.product_id, qty: b.qty }))));
   const bundleChoices = allProducts.filter((p) => p.id !== product.id && !(p.bundle || []).length && !(p.variants || []).length);
-  const [preorder, setPreorder] = useState(!!product.preorder);
-  const [preorderNote, setPreorderNote] = useState(product.preorder_note || "");
-  const [skuText, setSkuText] = useState(product.sku || "");
-  const [barcodeText, setBarcodeText] = useState(product.barcode || "");
-  const [weightKg, setWeightKg] = useState(product.weight_kg ?? "");
-  const [lengthCm, setLengthCm] = useState(product.length_cm ?? "");
-  const [widthCm, setWidthCm] = useState(product.width_cm ?? "");
-  const [heightCm, setHeightCm] = useState(product.height_cm ?? "");
-  const [file, setFile] = useState(null);
+  const [preorder, setPreorder] = useState(init("preorder", !!product.preorder));
+  const [preorderNote, setPreorderNote] = useState(init("preorderNote", product.preorder_note || ""));
+  const [skuText, setSkuText] = useState(init("skuText", product.sku || ""));
+  const [barcodeText, setBarcodeText] = useState(init("barcodeText", product.barcode || ""));
+  const [weightKg, setWeightKg] = useState(init("weightKg", product.weight_kg ?? ""));
+  const [lengthCm, setLengthCm] = useState(init("lengthCm", product.length_cm ?? ""));
+  const [widthCm, setWidthCm] = useState(init("widthCm", product.width_cm ?? ""));
+  const [heightCm, setHeightCm] = useState(init("heightCm", product.height_cm ?? ""));
+  const [file, setFile] = useState(draft?.file || null);
   const [saving, setSaving] = useState(false);
-  const [compareAt, setCompareAt] = useState(product.compare_at_price ?? "");
-  const [facebookUrl, setFacebookUrl] = useState(product.facebook_url || "");
-  const [variants, setVariants] = useState((product.variants || []).map((v) => ({ id: v.id, name: v.name, price: v.price ?? "", stock_qty: v.stock_qty, active: v.active })));
-  const [breaks, setBreaks] = useState((product.breaks || []).map((b) => ({ min_qty: b.min_qty, unit_price: b.unit_price })));
-  const [keptImages, setKeptImages] = useState(product.images || []);
-  const [newImages, setNewImages] = useState([]);
+  const [compareAt, setCompareAt] = useState(init("compareAt", product.compare_at_price ?? ""));
+  const [facebookUrl, setFacebookUrl] = useState(init("facebookUrl", product.facebook_url || ""));
+  const [variants, setVariants] = useState(init("variants", (product.variants || []).map((v) => ({ id: v.id, name: v.name, price: v.price ?? "", stock_qty: v.stock_qty, active: v.active }))));
+  const [breaks, setBreaks] = useState(init("breaks", (product.breaks || []).map((b) => ({ min_qty: b.min_qty, unit_price: b.unit_price }))));
+  const [keptImages, setKeptImages] = useState(init("keptImages", product.images || []));
+  const [newImages, setNewImages] = useState(draft?.newImages || []);
   const setVar = (i, patch) => setVariants((vs) => vs.map((v, j) => j === i ? { ...v, ...patch } : v));
   const setBrk = (i, patch) => setBreaks((bs) => bs.map((b, j) => j === i ? { ...b, ...patch } : b));
   const hasVariants = variants.length > 0;
@@ -297,15 +347,70 @@ function ProductFormModal({ product, allProducts = [], departments, categories, 
   });
   const toggleCat = (id) => setCatIds((cs) => (cs.includes(id) ? cs.filter((x) => x !== id) : [...cs, id]));
 
+  // ── Never lose an edit ──────────────────────────────────────────────────────
+  // The form is copied to this device as you type (photos included). If a save
+  // fails it is retried on its own, and after a refresh or crash the admin
+  // reopens the form and finishes the save without being asked.
+  const DRAFT_KEY = product.id || "new";
+  const progressRef = useRef(draft?.progress || { createdId: null, coreDone: false, mainDone: false, mainUrl: null, doneExtras: [], lastError: "" });
+  const statusRef = useRef(draft?.status || "editing");
+  const finishedRef = useRef(false);
+  const busyRef = useRef(false);
+  const timerRef = useRef(null);
+  const attemptRef = useRef(0);
+  const submitRef = useRef(null);
+  const [retryInfo, setRetryInfo] = useState(null); // { attempt, at, error }
+  const [, tick] = useState(0);
+  const snapshot = () => ({ name, description, price, stockQty, active, deptIds, catIds, excludeCatalogue, quoteOnly, personalisable, personaliseLabel, tagsText, bundle, preorder, preorderNote, skuText, barcodeText, weightKg, lengthCm, widthCm, heightCm, compareAt, facebookUrl, variants, breaks, keptImages });
+  const baseJson = useRef(draft ? null : JSON.stringify(snapshot()));
+  const writeDraft = async () => {
+    if (finishedRef.current) return;
+    const snap = snapshot();
+    const dirty = baseJson.current === null || JSON.stringify(snap) !== baseJson.current || !!file || newImages.length > 0;
+    if (!dirty) return;
+    await putDraft({ key: DRAFT_KEY, status: statusRef.current, productId: product.id || null, name: snap.name, snap, file, newImages, progress: progressRef.current });
+  };
+  const writeDraftRef = useRef(writeDraft); writeDraftRef.current = writeDraft;
+  // Save a moment after every change, and once more if the form is closed.
+  useEffect(() => { const t = setTimeout(() => writeDraftRef.current(), 500); return () => clearTimeout(t); });
+  useEffect(() => () => { clearTimeout(timerRef.current); writeDraftRef.current(); }, []);
+
+  const RETRY_WAITS = [4, 10, 30, 60, 60, 60];
   const submit = async () => {
+    if (busyRef.current) return;
     if (!name.trim() || (!price && !quoteOnly)) return;
     if (variants.some((v) => !v.name.trim())) return;
-    setSaving(true);
-    const ok = await onSave({ name: name.trim(), description, price, compare_at_price: compareAt, facebook_url: facebookUrl, stock_qty: stockQty, active,
-      weight_kg: weightKg, length_cm: lengthCm, width_cm: widthCm, height_cm: heightCm, personalisable, personalise_label: personaliseLabel, exclude_from_catalogue: excludeCatalogue, quote_only: quoteOnly, tags: tagsText, sku: skuText, barcode: barcodeText, preorder, preorder_note: preorderNote }, file, { variants, breaks, keptImages, newImages, departmentIds: deptIds, bundle: bundle.filter((b) => b.product_id && Number(b.qty) >= 1), categoryIds: catIds });
+    busyRef.current = true;
+    clearTimeout(timerRef.current); setRetryInfo(null); setSaving(true);
+    statusRef.current = "pending";
+    await writeDraft(); // recorded BEFORE the network work, so a refresh mid-save still resumes
+    let ok = false;
+    try {
+      ok = await onSave({ name: name.trim(), description, price, compare_at_price: compareAt, facebook_url: facebookUrl, stock_qty: stockQty, active,
+      weight_kg: weightKg, length_cm: lengthCm, width_cm: widthCm, height_cm: heightCm, personalisable, personalise_label: personaliseLabel, exclude_from_catalogue: excludeCatalogue, quote_only: quoteOnly, tags: tagsText, sku: skuText, barcode: barcodeText, preorder, preorder_note: preorderNote }, file, { variants, breaks, keptImages, newImages, departmentIds: deptIds, bundle: bundle.filter((b) => b.product_id && Number(b.qty) >= 1), categoryIds: catIds , progress: progressRef.current, onProgress: () => writeDraft() });
+    } catch (e) { progressRef.current.lastError = e?.message || "Something went wrong"; }
+    busyRef.current = false;
     setSaving(false);
-    if (ok) onClose();
+    if (ok) { finishedRef.current = true; await delDraft(DRAFT_KEY); onClose(); return; }
+    attemptRef.current += 1;
+    const n = attemptRef.current;
+    if (n <= RETRY_WAITS.length) {
+      const wait = RETRY_WAITS[n - 1] * 1000;
+      setRetryInfo({ attempt: n, at: Date.now() + wait, error: progressRef.current.lastError });
+      timerRef.current = setTimeout(() => submitRef.current?.(), wait);
+    } else {
+      setRetryInfo({ attempt: n, at: null, error: progressRef.current.lastError });
+    }
   };
+  submitRef.current = submit;
+  // Resume straight away when a pending save is reopened, or the connection returns.
+  useEffect(() => { if (autoSubmit) submitRef.current?.(); }, []);
+  useEffect(() => {
+    const back = () => { if (statusRef.current === "pending" && !busyRef.current) { attemptRef.current = 0; submitRef.current?.(); } };
+    window.addEventListener("online", back);
+    return () => window.removeEventListener("online", back);
+  }, []);
+  useEffect(() => { if (!retryInfo?.at) return; const id = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(id); }, [retryInfo]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" style={{ background: "rgba(0,0,0,0.6)" }} onClick={onClose}>
@@ -516,8 +621,18 @@ function ProductFormModal({ product, allProducts = [], departments, categories, 
             </span>
             <span className="font-body text-xs" style={{ color: c.textDim }}>Exclude from Facebook / Instagram catalogue</span>
           </label>
-          <button onClick={submit} disabled={saving || !name.trim() || !price} className="w-full font-body text-sm font-semibold py-3 rounded-full" style={{ background: SHOP_GOLD, color: "#1a1200", opacity: saving ? 0.6 : 1 }}>
-            {saving ? "Saving..." : "Save product"}
+          {(saving || retryInfo || draft) && (
+            <div role="status" data-testid="save-status" className="mb-2 rounded-lg px-3 py-2 font-body text-xs" style={{ background: c.surface, border: `1px solid ${retryInfo ? c.red : c.border}`, color: c.textDim }}>
+              {saving ? <>Saving… your changes are also kept safely on this device.</>
+                : retryInfo ? <>
+                    Couldn't finish saving{retryInfo.error ? ` (${retryInfo.error})` : ""}. Your work is kept on this device.{" "}
+                    {retryInfo.at ? `Trying again in ${Math.max(0, Math.ceil((retryInfo.at - Date.now()) / 1000))}s (attempt ${retryInfo.attempt}).` : "Tap Retry when your connection is back."}
+                  </>
+                : <>Restored your unsaved changes{draft?.savedAt ? ` from ${new Date(draft.savedAt).toLocaleString()}` : ""}. Check them and tap Save.</>}
+            </div>
+          )}
+          <button onClick={() => { attemptRef.current = 0; submit(); }} disabled={saving || !name.trim() || !price} className="w-full font-body text-sm font-semibold py-3 rounded-full" style={{ background: SHOP_GOLD, color: "#1a1200", opacity: saving ? 0.6 : 1 }}>
+            {saving ? "Saving..." : retryInfo ? "Retry now" : "Save product"}
           </button>
         </div>
       </div>

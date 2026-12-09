@@ -123,7 +123,7 @@ async function uploadToR2Inner(bucket, path, file, contentType) {
     } catch (e) {
       lastErr = e;
       if (!(e instanceof RetryableError)) break;
-      await sleep(800 * (i + 1));
+      if (i < MAX_TRIES - 1) await sleep(800 * (i + 1));
     }
   }
   throw new Error(lastErr?.message || FRIENDLY);
