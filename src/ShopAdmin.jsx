@@ -18,7 +18,8 @@ import { DiscountCodesPanel, StockAlertsPanel } from "./ShopPromos.jsx";
 import { GiftCardsPanel } from "./ShopGiftCards.jsx";
 import DraftOrderModal from "./ShopDraftOrder.jsx";
 import { OrderDocument, BusinessDetailsPanel, normalizeOrder, fetchPaidAt } from "./ShopDocuments.jsx";
-import { ArrowLeft, X, Plus, Trash2, Upload, CheckCircle2, Package, Search, ClipboardList, Image as ImageIcon, LayoutGrid, ChevronUp, ChevronDown, Facebook, Wand2 } from "lucide-react";
+import { ArrowLeft, X, Plus, Trash2, Upload, CheckCircle2, Package, Search, ClipboardList, Image as ImageIcon, LayoutGrid, ChevronUp, ChevronDown, Facebook, Wand2, Layers } from "lucide-react";
+import BulkAddModal from "./ShopBulkAdd.jsx";
 import { CURRENCY_PREFIX, DocButtons, SHOP_GOLD, SHOP_ORDER_SELECT, STATUS_META, Spinner, StatusBadge, categoryChildren, categoryDescendantIds, categoryPathName, deliverySummary, flattenCategoryTree, formatMoney, numOrNull, parseTags, productCats, productDepts, productPhotos } from "./Shop.jsx";
 
 // The category saved in the legacy single column: prefer one inside the main department.
@@ -44,6 +45,7 @@ export function stockStatus(p, at = LOW_STOCK_AT) {
 export function AdminProducts({ products, departments, categories, onReload, onReloadDepartments, onReloadCategories, showToast, onOpenOrders, onOpenSales, requestConfirm, c }) {
   const [editing, setEditing] = useState(null); // product being edited, or {} for new
   const [managingDepts, setManagingDepts] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [stockFilter, setStockFilter] = useState("all"); // all | low | out
 
@@ -204,9 +206,13 @@ export function AdminProducts({ products, departments, categories, onReload, onR
         ))}
       </div>
 
-      <button onClick={() => setEditing({})} className="w-full mb-4 font-body text-sm font-semibold py-2.5 rounded-full flex items-center justify-center gap-1.5" style={{ background: SHOP_GOLD, color: "#1a1200" }}>
+      <div className="flex gap-2 mb-4">
+        <button onClick={() => setEditing({})} className="flex-1 font-body text-sm font-semibold py-2.5 rounded-full flex items-center justify-center gap-1.5" style={{ background: SHOP_GOLD, color: "#1a1200" }}>
         <Plus size={15} /> Add product
       </button>
+        <button onClick={() => setBulkOpen(true)} data-testid="bulk-open" className="font-body text-sm font-semibold px-4 py-2.5 rounded-full flex items-center justify-center gap-1.5" style={{ background: c.surfaceHover, color: c.text }}><Layers size={15} /> Bulk add</button>
+      </div>
+      {bulkOpen && <BulkAddModal departments={departments} onClose={() => setBulkOpen(false)} onDone={onReload} showToast={showToast} c={c} />}
 
       <CatalogueFeedPanel products={products} photosOf={productPhotos} showToast={showToast} c={c} />
 
