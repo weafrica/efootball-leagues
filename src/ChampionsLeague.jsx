@@ -407,3 +407,105 @@ export function ChampionsLeagueHomeSection({ session, c, onOpenChampionsLeague }
     </section>
   );
 }
+
+// ── Home hero ─────────────────────────────────────────────────────────────
+// The big card at the very top of Home: the face of the app.
+function nextFifthUtc() {
+  const now = new Date();
+  let d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 5, 15, 0, 0));
+  if (d <= now) d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 5, 15, 0, 0));
+  return d;
+}
+
+function countdownParts(target, now) {
+  const ms = Math.max(0, target - now);
+  const s = Math.floor(ms / 1000);
+  return { d: Math.floor(s / 86400), h: Math.floor((s % 86400) / 3600), m: Math.floor((s % 3600) / 60), s: s % 60 };
+}
+
+export function ChampionsLeagueHero({ session, c, onOpenChampionsLeague }) {
+  const [edition, setEdition] = useState(null);
+  const [joined, setJoined] = useState(false);
+  const [entrants, setEntrants] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const uid = session?.user?.id;
+    if (!uid) return;
+    let alive = true;
+    supabase.from("champions_league_editions").select("id, edition_number, status, pool_balance, entry_closes_at, group_phase_ends_at, knockout_ends_at")
+      .order("edition_number", { ascending: false }).limit(5)
+      .then(async ({ data }) => {
+        const cur = (data || []).find((e) => e.status !== "completed") || null;
+        if (!alive) return;
+        setEdition(cur);
+        if (cur) {
+          const { data: mem } = await supabase.from("champions_league_group_memberships").select("user_id, status").eq("edition_id", cur.id);
+          if (!alive) return;
+          const live = (mem || []).filter((m) => m.status !== "refunded");
+          setEntrants(live.length);
+          setJoined(live.some((m) => m.user_id === uid));
+        }
+      });
+    return () => { alive = false; };
+  }, [session?.user?.id]);
+
+  const phase = !edition ? "none"
+    : edition.status === "open" && now < new Date(edition.entry_closes_at) ? "open"
+    : edition.status === "knockout_stage" ? "knockout"
+    : "groups";
+  const target = phase === "open" ? new Date(edition.entry_closes_at)
+    : phase === "groups" ? new Date(edition.group_phase_ends_at)
+    : phase === "knockout" ? new Date(edition.knockout_ends_at)
+    : nextFifthUtc();
+  const label = { open: "Entries close in", groups: "Group stage ends in", knockout: "Final decided in", none: "Next edition opens in" }[phase];
+  const cd = countdownParts(target, now);
+  const cta = joined ? "My matches" : phase === "open" ? "Join now" : phase === "none" ? "See past winners" : "Follow along";
+
+  return (
+    <section onClick={onOpenChampionsLeague} className="relative mt-1 mb-5 rounded-3xl overflow-hidden cursor-pointer"
+      style={{ background: `linear-gradient(135deg, ${c.accent}40, ${c.surface} 60%, ${c.bg})`, border: `1px solid ${c.accent}66`, boxShadow: `0 10px 40px -12px ${c.accent}66` }}>
+      <Trophy size={190} strokeWidth={1} className="absolute -right-6 -bottom-8 pointer-events-none" style={{ color: c.accent, opacity: 0.13 }} />
+      <div className="relative px-5 pt-5 pb-4">
+        <div className="inline-flex items-center gap-1.5 font-mono text-[10px] tracking-[0.22em] uppercase" style={{ color: c.accent }}>
+          <Trophy size={12} /> {edition ? `Edition ${edition.edition_number}` : "Monthly tournament"}
+        </div>
+        <h2 className="font-display font-extrabold uppercase tracking-tight leading-none mt-1.5" style={{ fontSize: 30 }}>Champions League</h2>
+        <p className="font-body text-xs mt-1.5" style={{ color: c.textDim }}>
+          Groups of 6 · top 2 go through · knockouts decide the champion
+        </p>
+
+        <div className="flex items-end justify-between mt-4 gap-3">
+          <div>
+            <div className="font-mono text-[9px] uppercase tracking-wider" style={{ color: c.textFaint }}>Prize pool</div>
+            <div className="font-display font-extrabold leading-none" style={{ color: c.accent, fontSize: 34 }}>
+              {goats(edition ? edition.pool_balance : 0)}
+            </div>
+            {edition && <div className="font-mono text-[10px] mt-1" style={{ color: c.textFaint }}>{entrants} {entrants === 1 ? "player" : "players"} in</div>}
+          </div>
+          <div className="text-right">
+            <div className="font-mono text-[9px] uppercase tracking-wider mb-1" style={{ color: c.textFaint }}>{label}</div>
+            <div className="flex gap-1.5 justify-end">
+              {[["d", cd.d], ["h", cd.h], ["m", cd.m], ["s", cd.s]].map(([u, v]) => (
+                <div key={u} className="rounded-lg px-2 py-1 text-center" style={{ background: `${c.bg}cc`, border: `1px solid ${c.border}`, minWidth: 38 }}>
+                  <div className="font-display font-extrabold text-base leading-none">{String(v).padStart(2, "0")}</div>
+                  <div className="font-mono text-[8px] uppercase mt-0.5" style={{ color: c.textFaint }}>{u}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <button onClick={(e) => { e.stopPropagation(); onOpenChampionsLeague(); }}
+          className="w-full mt-4 font-body text-sm font-extrabold py-3 rounded-2xl" style={{ background: c.accent, color: c.accentText }}>
+          {cta}
+        </button>
+      </div>
+    </section>
+  );
+}
