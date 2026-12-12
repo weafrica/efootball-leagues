@@ -17,8 +17,9 @@ import { ShopFooter, parsePolicies, WishlistProvider, useWishlistState, HeartBut
 import { useAutoDiscounts, bestAutoDiscount, AutoDiscountNudge } from "./ShopAutoDiscounts.jsx";
 import { DiscountBox, StockAlertForm } from "./ShopPromos.jsx";
 import { GiftCardBox } from "./ShopGiftCards.jsx";
+import { useRewards, planRewards, RewardsBox, RewardsPage } from "./ShopRewards.jsx";
 import { OrderDocument, normalizeOrder, fetchPaidAt, paidAtFromHistory, parseBusiness, RECEIPT_STATUSES, NO_DOCUMENT_STATUSES } from "./ShopDocuments.jsx";
-import { ArrowLeft, X, Plus, Minus, Trash2, Upload, CheckCircle2, XCircle, Clock, Package, Settings2, MessageCircle, CreditCard, ShoppingCart, SlidersHorizontal, Search, ClipboardList, Image as ImageIcon, Truck, LayoutGrid, Share2, ChevronRight, AlertTriangle, Facebook, FileText, Heart } from "lucide-react";
+import { ArrowLeft, X, Plus, Minus, Trash2, Upload, CheckCircle2, XCircle, Clock, Package, Settings2, MessageCircle, CreditCard, ShoppingCart, SlidersHorizontal, Search, ClipboardList, Image as ImageIcon, Truck, LayoutGrid, Share2, ChevronRight, AlertTriangle, Facebook, FileText, Heart, Star } from "lucide-react";
 
 // Admin screens are only ever opened by staff, so they load on demand instead of
 // weighing down every shopper's first visit.
@@ -140,7 +141,7 @@ export const numOrNull = (v) => (v === "" || v == null || Number.isNaN(Number(v)
 // queries below used to select("*, shop_order_items(*)"). Narrowed to
 // exactly the fields this file reads (verified against every `o.` / `it.`
 // property access in MyOrders and AdminOrders below).
-export const SHOP_ORDER_SELECT = "id, order_number, created_at, status, subtotal, buyer_username, buyer_email, checkout_method, contact_phone, delivery_note, payment_proof_path, delivery_method, delivery_address, delivery_point, delivery_fee, discount_code, discount_amount, gift_card_amount, courier_name, tracking_number, shop_order_items(id, qty, product_id, variant_id, product_name, unit_price, personalisation), shop_return_requests(id, status, reason, admin_note, created_at)";
+export const SHOP_ORDER_SELECT = "id, order_number, created_at, status, subtotal, buyer_username, buyer_email, checkout_method, contact_phone, delivery_note, payment_proof_path, delivery_method, delivery_address, delivery_point, delivery_fee, discount_code, discount_amount, gift_card_amount, credit_amount, points_amount, courier_name, tracking_number, shop_order_items(id, qty, product_id, variant_id, product_name, unit_price, personalisation), shop_return_requests(id, status, reason, admin_note, created_at)";
 
 function waLink(phone, text) {
   const digits = (phone || "").replace(/\D/g, "");
@@ -297,6 +298,7 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
     if (subview === "checkout") logActivity("shop_checkout_started");
   }, [subview]);
   const [myOrders, setMyOrders] = useState(null);
+  const [rewards, reloadRewards] = useRewards(session);
   const [lastOrderNumber, setLastOrderNumber] = useState(null);
   // Coming back from the card page: weafrica.co.za/shop?paid=success&order=WA-10020
   useEffect(() => {
@@ -642,6 +644,12 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
               <ClipboardList size={14} />
             </button>
           )}
+          {session && rewards && (rewards.enabled || rewards.credit > 0 || rewards.points > 0) && (
+            <button onClick={() => { setSubview("rewards"); reloadRewards(); }} title="Rewards" aria-label="Rewards" data-testid="rewards-btn"
+              className="w-8 h-8 flex items-center justify-center rounded-full" style={subview === "rewards" ? { background: c.text, color: c.bg } : { background: c.surface, color: c.textDim }}>
+              <Star size={14} />
+            </button>
+          )}
           {isTeam && (
             <button onClick={() => setSubview(isAdmin ? "admin-products" : "admin-orders")} title="Manage shop"
               className="w-8 h-8 flex items-center justify-center rounded-full" style={subview.startsWith("admin") ? { background: c.text, color: c.bg } : { background: c.surface, color: c.textDim }}>
@@ -698,9 +706,10 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
         <CartView cart={pricedCart} onUpdateQty={updateQty} onRemove={removeFromCart} onCheckout={goCheckout} onContinue={shopGoBack} c={c} />
       )}
 
+      {subview === "rewards" && <RewardsPage rewards={rewards} onShop={() => setSubview("browse")} c={c} />}
       {subview === "checkout" && (
-        <CheckoutView cart={pricedCart} total={cartTotal} session={session} profile={profile} eftDetails={eftDetails} onStockChanged={loadProducts}
-          onDone={(order) => { logActivity("shop_order_placed", { order_number: order?.order_number || null, total: order?.total ?? order?.subtotal ?? null }); setLastOrderNumber(order?.order_number || null); clearCart(); loadProducts(); setSubview("confirm"); }} onBack={shopGoBack} showToast={showToast} c={c} />
+        <CheckoutView cart={pricedCart} total={cartTotal} session={session} profile={profile} rewards={rewards} eftDetails={eftDetails} onStockChanged={loadProducts}
+          onDone={(order) => { logActivity("shop_order_placed", { order_number: order?.order_number || null, total: order?.total ?? order?.subtotal ?? null }); setLastOrderNumber(order?.order_number || null); clearCart(); loadProducts(); reloadRewards(); setSubview("confirm"); }} onBack={shopGoBack} showToast={showToast} c={c} />
       )}
 
       {subview === "confirm" && (
@@ -1731,7 +1740,7 @@ function CartView({ cart, onUpdateQty, onRemove, onCheckout, onContinue, c }) {
 // CHECKOUT — three methods, buyer picks one
 // ════════════════════════════════════════════════════════════════════
 
-function CheckoutView({ cart, total, session, profile, eftDetails, onStockChanged, onDone, onBack, showToast, c }) {
+function CheckoutView({ cart, total, session, profile, rewards, eftDetails, onStockChanged, onDone, onBack, showToast, c }) {
   const [method, setMethod] = useState(SHOP_CARD_ENABLED ? "ikhokha" : (SHOP_WHATSAPP_NUMBER ? "whatsapp" : "manual_proof"));
   const [submitting, setSubmitting] = useState(false);
   const [proofFile, setProofFile] = useState(null);
@@ -1747,6 +1756,8 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
   const [point, setPoint] = useState("");
   const [discount, setDiscount] = useState(null); // { code, amount } once applied
   const [gift, setGift] = useState(null); // { code, balance } once a gift card is applied
+  const [usePoints, setUsePoints] = useState(false);
+  const [useCredit, setUseCredit] = useState(false);
 
   const cartKey = cart.map((it) => `${it.productId}:${it.variantId || ""}:${it.qty}`).join(",");
   useEffect(() => {
@@ -1771,8 +1782,10 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
   const discountLabel = autoWins ? autoBest.name : discount?.code;
   const grandTotal = total - discountAmount + deliveryFee;
   const giftAmount = gift ? Math.max(0, Math.min(gift.balance, grandTotal)) : 0;
-  const amountDue = grandTotal - giftAmount;
-  const covered = giftAmount > 0 && amountDue <= 0; // the gift card pays for everything
+  const plan = planRewards(rewards, grandTotal - giftAmount, usePoints, useCredit);
+  const amountDue = plan.due;
+  const applied = giftAmount + plan.pointsAmount + plan.credit;
+  const covered = applied > 0 && amountDue <= 0; // gift card, points and credit pay for everything
   const deliveryRequired = (deliveryOptions || []).length > 0;
 
   const buyerUsername = profile?.efootball_username || session?.user?.email || guestName.trim() || "Shopper";
@@ -1803,6 +1816,8 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
       p_proof_path: proofPath || null,
       p_discount_code: discount?.code || null,
       p_gift_code: gift?.code || null,
+      p_use_credit: plan.credit > 0,
+      p_use_points: plan.points,
       p_delivery: deliveryRequired ? { method: deliveryMethod, address: deliveryMethod === "courier" ? addr : null, point: point.trim() || null } : null,
     });
     if (error) {
@@ -1832,7 +1847,7 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
     setSubmitting(false);
     if (error) { showToast(error); return; }
     const delivLine = chosenOption ? `\nDelivery: ${chosenOption.label}${deliveryMethod === "courier" ? ` to ${[addr.street, addr.suburb, addr.city, addr.postal_code].filter(Boolean).join(", ")}` : (point.trim() ? ` (${point.trim()})` : "")} — ${Number(order.delivery_fee) ? formatMoney(order.delivery_fee) : "free"}` : "";
-    const msg = `Hi, I'd like to order from WeAfrica Shop:\n\nOrder ${order.order_number}\n${orderLines()}${order.discount > 0 ? `\nDiscount (${discountLabel}): -${formatMoney(order.discount)}` : ""}${delivLine}${order.gift_card > 0 ? `\nGift card: -${formatMoney(order.gift_card)}` : ""}\n\nTotal to pay: ${formatMoney(order.amount_due ?? order.total ?? order.subtotal)}\n\nName: ${buyerUsername}`;
+    const msg = `Hi, I'd like to order from WeAfrica Shop:\n\nOrder ${order.order_number}\n${orderLines()}${order.discount > 0 ? `\nDiscount (${discountLabel}): -${formatMoney(order.discount)}` : ""}${delivLine}${order.gift_card > 0 ? `\nGift card: -${formatMoney(order.gift_card)}` : ""}${order.points_discount > 0 ? `\nPoints: -${formatMoney(order.points_discount)}` : ""}${order.credit > 0 ? `\nStore credit: -${formatMoney(order.credit)}` : ""}\n\nTotal to pay: ${formatMoney(order.amount_due ?? order.total ?? order.subtotal)}\n\nName: ${buyerUsername}`;
     window.open(waLink(SHOP_WHATSAPP_NUMBER, msg), "_blank", "noopener,noreferrer");
     onDone(order);
   };
@@ -1844,7 +1859,7 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
     const { order, error } = await placeOrder("manual_proof", null);
     setSubmitting(false);
     if (error) { showToast(error); return; }
-    showToast("Order placed and paid with your gift card.");
+    showToast("Order placed and paid.");
     onDone(order);
   };
 
@@ -1894,6 +1909,7 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
       </div>
       <DiscountBox cart={cart} applied={discount} onChange={setDiscount} c={c} />
       <GiftCardBox applied={gift} onChange={setGift} c={c} />
+      <RewardsBox rewards={rewards} usePoints={usePoints} setUsePoints={setUsePoints} useCredit={useCredit} setUseCredit={setUseCredit} plan={plan} c={c} />
       {discountAmount > 0 && (
         <div className="flex items-center justify-between mb-1 px-1 font-body text-sm" style={{ color: c.textDim }} data-testid="discount-line">
           <span>Discount ({discountLabel})</span><span className="font-mono">-{formatMoney(discountAmount)}</span>
@@ -1909,7 +1925,17 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
           <span>Gift card ({gift.code})</span><span className="font-mono">-{formatMoney(giftAmount)}</span>
         </div>
       )}
-      {(deliveryRequired || discountAmount > 0 || giftAmount > 0) && (
+      {plan.pointsAmount > 0 && (
+        <div className="flex items-center justify-between mb-1 px-1 font-body text-sm" style={{ color: c.textDim }} data-testid="points-line">
+          <span>Points ({plan.points.toLocaleString("en-ZA")})</span><span className="font-mono">-{formatMoney(plan.pointsAmount)}</span>
+        </div>
+      )}
+      {plan.credit > 0 && (
+        <div className="flex items-center justify-between mb-1 px-1 font-body text-sm" style={{ color: c.textDim }} data-testid="credit-line">
+          <span>Store credit</span><span className="font-mono">-{formatMoney(plan.credit)}</span>
+        </div>
+      )}
+      {(deliveryRequired || discountAmount > 0 || applied > 0) && (
         <div className="flex items-center justify-between mb-4 px-1 pt-1 border-t" style={{ borderColor: c.border }}>
           <span className="font-body text-sm font-semibold">Total to pay</span>
           <span className="font-mono text-lg font-bold" style={{ color: SHOP_GOLD }} data-testid="amount-due">{formatMoney(amountDue)}</span>
@@ -1998,7 +2024,7 @@ function CheckoutView({ cart, total, session, profile, eftDetails, onStockChange
 
       {covered && (
         <div className="space-y-3" data-testid="gift-covered">
-          <p className="font-body text-sm" style={{ color: c.textDim }}>Your gift card covers this whole order, so there is nothing to pay.</p>
+          <p className="font-body text-sm" style={{ color: c.textDim }}>Your gift card, points and store credit cover this whole order, so there is nothing to pay.</p>
           <div>
             <label className="font-body text-xs font-semibold block mb-1.5" style={{ color: c.textDim }}>Delivery or collection note (optional)</label>
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="w-full border rounded-lg px-3 py-2.5 font-body text-sm outline-none resize-none" style={{ background: c.surface, borderColor: c.border, color: c.text }} />
@@ -2167,9 +2193,15 @@ function TrackOrder({ initialNumber, business, eftDetails, onOpenQuote, c }) {
               <span>Gift card</span><span>-{formatMoney(result.gift_card_amount)}</span>
             </div>
           )}
+          {Number(result.points_amount) > 0 && (
+            <div className="font-body text-sm flex items-center justify-between" style={{ color: c.textDim }}><span>Points</span><span>-{formatMoney(result.points_amount)}</span></div>
+          )}
+          {Number(result.credit_amount) > 0 && (
+            <div className="font-body text-sm flex items-center justify-between" style={{ color: c.textDim }}><span>Store credit</span><span>-{formatMoney(result.credit_amount)}</span></div>
+          )}
           <div className="flex items-center justify-between mt-2 pt-2 border-t" style={{ borderColor: c.border }}>
             <span className="font-body text-sm font-semibold">Total</span>
-            <span className="font-mono text-base font-bold">{formatMoney(Number(result.subtotal) - Number(result.discount_amount || 0) + Number(result.delivery_fee || 0) - Number(result.gift_card_amount || 0))}</span>
+            <span className="font-mono text-base font-bold">{formatMoney(Number(result.subtotal) - Number(result.discount_amount || 0) + Number(result.delivery_fee || 0) - Number(result.gift_card_amount || 0) - Number(result.credit_amount || 0) - Number(result.points_amount || 0))}</span>
           </div>
           {result.delivery_method && (
             <div className="font-body text-xs mt-3" style={{ color: c.textDim }}>
@@ -2238,9 +2270,15 @@ function MyOrders({ orders, business, eftDetails, onChanged, onBuyAgain, c }) {
               {Number(o.gift_card_amount) > 0 && (
                 <div className="font-body text-xs flex items-center justify-between" style={{ color: c.textDim }}><span>Gift card</span><span>-{formatMoney(o.gift_card_amount)}</span></div>
               )}
+              {Number(o.points_amount) > 0 && (
+                <div className="font-body text-xs flex items-center justify-between" style={{ color: c.textDim }}><span>Points</span><span>-{formatMoney(o.points_amount)}</span></div>
+              )}
+              {Number(o.credit_amount) > 0 && (
+                <div className="font-body text-xs flex items-center justify-between" style={{ color: c.textDim }}><span>Store credit</span><span>-{formatMoney(o.credit_amount)}</span></div>
+              )}
               <div className="flex items-center justify-between mt-1.5 pt-1.5 border-t" style={{ borderColor: c.border }}>
                 <span className="font-body text-xs font-semibold">Total</span>
-                <span className="font-mono text-sm font-bold">{formatMoney(Number(o.subtotal) - Number(o.discount_amount || 0) + Number(o.delivery_fee || 0) - Number(o.gift_card_amount || 0))}</span>
+                <span className="font-mono text-sm font-bold">{formatMoney(Number(o.subtotal) - Number(o.discount_amount || 0) + Number(o.delivery_fee || 0) - Number(o.gift_card_amount || 0) - Number(o.credit_amount || 0) - Number(o.points_amount || 0))}</span>
               </div>
               {o.delivery_method && <div className="font-body text-xs mt-1.5" style={{ color: c.textFaint }}>{deliverySummary(o)}</div>}
               <TrackingBox courier={o.courier_name} number={o.tracking_number} c={c} />

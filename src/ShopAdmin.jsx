@@ -17,6 +17,7 @@ import { PoliciesPanel } from "./ShopFooter.jsx";
 import { AutoDiscountsPanel } from "./ShopAutoDiscounts.jsx";
 import { DiscountCodesPanel, StockAlertsPanel } from "./ShopPromos.jsx";
 import { GiftCardsPanel } from "./ShopGiftCards.jsx";
+import { RewardsAdminPanel } from "./ShopRewards.jsx";
 import DraftOrderModal from "./ShopDraftOrder.jsx";
 import { OrderDocument, BusinessDetailsPanel, normalizeOrder, fetchPaidAt } from "./ShopDocuments.jsx";
 import { ArrowLeft, X, Plus, Trash2, Upload, CheckCircle2, Package, Search, ClipboardList, Image as ImageIcon, LayoutGrid, ChevronUp, ChevronDown, Facebook, Wand2, Layers, Pencil } from "lucide-react";
@@ -1230,6 +1231,7 @@ export function AdminOrders({ session, products, showToast, onReloadProducts, on
       <DiscountCodesPanel showToast={showToast} c={c} />
       {isAdmin && <AutoDiscountsPanel showToast={showToast} c={c} />}
       <GiftCardsPanel showToast={showToast} c={c} />
+      {isAdmin && <RewardsAdminPanel showToast={showToast} c={c} />}
       {drafting && <DraftOrderModal products={products} onClose={() => setDrafting(false)} onCreated={() => { load(); onReloadProducts && onReloadProducts(); }} showToast={showToast} c={c} />}
       <TeamPanel showToast={showToast} c={c} />
       <ActivityLogPanel c={c} />
