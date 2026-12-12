@@ -5,6 +5,7 @@ import { compressImage } from "./utils/imageCompress";
 import { toProxiedUrl } from "./utils/mediaUrl";
 import { ShopHeroBanner } from "./ShopHeroBanner.jsx";
 import ShopThumb from "./ShopThumb.jsx";
+import { OrderProgress, TrackingBox } from "./ShopOrderProgress.jsx";
 import ProductReviews, { StarRow } from "./ShopReviews.jsx";
 import { parseTemplates } from "./ShopMessages.jsx";
 import { ReturnStatus, RequestReturn, RETURNABLE_STATUSES, latestReturn, returnIsOpen } from "./ShopReturns.jsx";
@@ -2147,6 +2148,8 @@ function TrackOrder({ initialNumber, business, eftDetails, onOpenQuote, c }) {
             <StatusBadge status={result.status} c={c} />
           </div>
           <div className="font-body text-xs mb-3" style={{ color: c.textFaint }}>Placed {new Date(result.created_at).toLocaleDateString()}</div>
+          <OrderProgress order={result} history={result.history} c={c} />
+          <div className="mb-3" />
           {(result.items || []).map((it, i) => (
             <div key={i} className="font-body text-sm flex items-center justify-between" style={{ color: c.textDim }}>
               <span>{it.qty}x {it.product_name}{it.personalisation && <span className="block text-xs" style={{ color: c.textFaint }}>Personalised: {it.personalisation}</span>}</span>
@@ -2172,12 +2175,7 @@ function TrackOrder({ initialNumber, business, eftDetails, onOpenQuote, c }) {
               {DELIVERY_LABELS[result.delivery_method]}{result.delivery_point ? `: ${result.delivery_point}` : ""}
             </div>
           )}
-          {result.tracking_number && (
-            <div className="rounded-lg px-3 py-2 mt-3 font-body text-sm" style={{ background: c.bg, border: `1px solid ${c.border}` }}>
-              <span style={{ color: c.textFaint }}>{result.courier_name ? `${result.courier_name} tracking number` : "Tracking number"}</span>
-              <div className="font-mono font-bold select-all">{result.tracking_number}</div>
-            </div>
-          )}
+          <TrackingBox courier={result.courier_name} number={result.tracking_number} c={c} />
           <div className="flex items-center gap-1.5 mt-3 flex-wrap">
             <DocButtons status={result.status} c={c}
               onOpen={(kind) => setDoc({ order: normalizeOrder(result, paidAtFromHistory(result.history)), kind })} />
@@ -2226,6 +2224,7 @@ function MyOrders({ orders, business, eftDetails, onChanged, onBuyAgain, c }) {
                 <span className="font-body text-xs" style={{ color: c.textFaint }}><span className="font-mono font-bold" style={{ color: c.text }}>{o.order_number}</span> · {new Date(o.created_at).toLocaleDateString()}</span>
                 <StatusBadge status={o.status} c={c} />
               </div>
+              <div className="mb-2"><OrderProgress order={o} c={c} /></div>
               {(o.shop_order_items || []).map((it) => (
                 <div key={it.id} className="font-body text-xs flex items-center justify-between" style={{ color: c.textDim }}>
                   <span>{it.qty}x {it.product_name}{it.personalisation && <span className="block" style={{ color: c.text }} data-testid="item-personalisation"><b>Personalised:</b> {it.personalisation}</span>}</span>
@@ -2243,7 +2242,7 @@ function MyOrders({ orders, business, eftDetails, onChanged, onBuyAgain, c }) {
                 <span className="font-mono text-sm font-bold">{formatMoney(Number(o.subtotal) - Number(o.discount_amount || 0) + Number(o.delivery_fee || 0) - Number(o.gift_card_amount || 0))}</span>
               </div>
               {o.delivery_method && <div className="font-body text-xs mt-1.5" style={{ color: c.textFaint }}>{deliverySummary(o)}</div>}
-              {o.tracking_number && <div className="font-body text-xs mt-1" style={{ color: c.textDim }}>{o.courier_name ? `${o.courier_name}: ` : "Tracking: "}<span className="font-mono font-bold select-all">{o.tracking_number}</span></div>}
+              <TrackingBox courier={o.courier_name} number={o.tracking_number} c={c} />
               <div className="flex items-center gap-1.5 mt-2 flex-wrap">
                 <DocButtons status={o.status} onOpen={(kind) => openDoc(o, kind)} c={c} />
                 {onBuyAgain && (o.shop_order_items || []).some((it) => it.product_id) && (
