@@ -111,7 +111,11 @@ export default function ShopApp() {
   // redirect so the user lands back in the shop app, not the league app.
   const signIn = async () => {
     setStaySignedInPreference(true);
-    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    // Always come back to the shop app itself. A hint is left for the main
+    // app's entry (main.jsx) in case the provider falls back to the site root
+    // because this URL is missing from Supabase's redirect allow-list.
+    const redirectTo = `${window.location.origin}/shop-app/`;
+    try { localStorage.setItem("wa_signin_return", JSON.stringify({ to: "/shop-app/", at: Date.now() })); } catch { /* storage unavailable */ }
     await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo } });
   };
   const signOut = async () => { await supabase.auth.signOut(); clearAllAuthStorage(); };

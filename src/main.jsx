@@ -5,6 +5,21 @@ import InstallPrompt from "./InstallPrompt.jsx";
 import { ErrorBoundary } from "./ErrorBoundary.jsx";
 import "./index.css";
 
+// Signed in from the shop app but the OAuth provider sent us to the site
+// root (redirect URL not on Supabase's allow-list)? Hand the sign-in
+// response straight back to the shop app so the user stays there.
+try {
+  const hint = JSON.parse(localStorage.getItem("wa_signin_return") || "null");
+  const fresh = hint && Date.now() - hint.at < 10 * 60 * 1000;
+  const cameBack = /[?&]code=|access_token=/.test(window.location.search + window.location.hash);
+  if (fresh && hint.to === "/shop-app/" && cameBack && !window.location.pathname.startsWith("/shop-app")) {
+    localStorage.removeItem("wa_signin_return");
+    window.location.replace(`/shop-app/${window.location.search}${window.location.hash}`);
+  } else if (hint && !fresh) {
+    localStorage.removeItem("wa_signin_return");
+  }
+} catch { /* storage unavailable */ }
+
 // Last-resort catch-all: App.jsx has its own per-screen ErrorBoundaries so a
 // broken screen never blanks the rest of the app, but this outer one is the
 // backstop for anything that goes wrong before App even gets that far
