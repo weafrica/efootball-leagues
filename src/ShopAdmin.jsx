@@ -19,8 +19,9 @@ import { DiscountCodesPanel, StockAlertsPanel } from "./ShopPromos.jsx";
 import { GiftCardsPanel } from "./ShopGiftCards.jsx";
 import DraftOrderModal from "./ShopDraftOrder.jsx";
 import { OrderDocument, BusinessDetailsPanel, normalizeOrder, fetchPaidAt } from "./ShopDocuments.jsx";
-import { ArrowLeft, X, Plus, Trash2, Upload, CheckCircle2, Package, Search, ClipboardList, Image as ImageIcon, LayoutGrid, ChevronUp, ChevronDown, Facebook, Wand2, Layers } from "lucide-react";
+import { ArrowLeft, X, Plus, Trash2, Upload, CheckCircle2, Package, Search, ClipboardList, Image as ImageIcon, LayoutGrid, ChevronUp, ChevronDown, Facebook, Wand2, Layers, Pencil } from "lucide-react";
 import BulkAddModal from "./ShopBulkAdd.jsx";
+import BulkEditModal from "./ShopBulkEdit.jsx";
 import { putDraft, delDraft, listDrafts } from "./shopDraftStore.js";
 import { CURRENCY_PREFIX, DocButtons, SHOP_GOLD, SHOP_ORDER_SELECT, STATUS_META, Spinner, StatusBadge, categoryChildren, categoryDescendantIds, categoryPathName, deliverySummary, flattenCategoryTree, formatMoney, numOrNull, parseTags, productCats, productDepts, productPhotos } from "./Shop.jsx";
 
@@ -52,6 +53,7 @@ export function AdminProducts({ products, departments, categories, onReload, onR
   useEffect(() => () => onBackground?.(false), []);
   const [managingDepts, setManagingDepts] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [resume, setResume] = useState(null); // { draft, autoSubmit } when reopening unsaved work
   const [draftNotes, setDraftNotes] = useState([]); // unsaved drafts offered back to the admin
   const draftsChecked = useRef(false);
@@ -263,7 +265,9 @@ export function AdminProducts({ products, departments, categories, onReload, onR
         <Plus size={15} /> Add product
       </button>
         <button onClick={() => setBulkOpen(true)} data-testid="bulk-open" className="font-body text-sm font-semibold px-4 py-2.5 rounded-full flex items-center justify-center gap-1.5" style={{ background: c.surfaceHover, color: c.text }}><Layers size={15} /> Bulk add</button>
+        <button onClick={() => setBulkEditOpen(true)} data-testid="bulk-edit-open" className="font-body text-sm font-semibold px-4 py-2.5 rounded-full flex items-center justify-center gap-1.5" style={{ background: c.surfaceHover, color: c.text }}><Pencil size={15} /> Bulk edit</button>
       </div>
+      {bulkEditOpen && <BulkEditModal products={products || []} departments={departments} deptsOf={productDepts} onClose={() => setBulkEditOpen(false)} onDone={onReload} showToast={showToast} c={c} />}
       {bulkOpen && <BulkAddModal departments={departments} onClose={() => setBulkOpen(false)} onDone={onReload} showToast={showToast} c={c} />}
 
       <CatalogueFeedPanel products={products} photosOf={productPhotos} showToast={showToast} c={c} />
