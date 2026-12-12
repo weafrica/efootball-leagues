@@ -253,6 +253,7 @@ function ConfirmStepModal({ flow, onCancel, onAdvance, c }) {
 export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequireAuth, initialProductId }) {
   // A link like weafrica.co.za/shop?quote=QT-1001 opens the customer's quote screen.
   const [quoteRef] = useState(() => { try { return (new URLSearchParams(window.location.search).get("quote") || "").slice(0, 20).toUpperCase(); } catch { return ""; } });
+  const [keepProducts, setKeepProducts] = useState(false); // product screen kept alive (hidden) while a save runs in the background
   const [subview, setSubview] = useState(() => (window.history.state?.shopNav ? window.history.state.shopSubview : null) || (quoteRef ? "quote" : "browse"));
   const [products, setProducts] = useState(() => readCatalogCache("products"));
   const [departments, setDepartments] = useState(() => readCatalogCache("departments"));
@@ -730,8 +731,8 @@ export default function ShopPage({ c, session, profile, isAdmin, onBack, onRequi
 
       {subview === "my-orders" && <MyOrders orders={myOrders} business={business} eftDetails={eftDetails} onChanged={loadMyOrders} onBuyAgain={buyAgain} c={c} />}
 
-      {subview === "admin-products" && isAdmin && (
-        <Suspense fallback={<Spinner c={c} />}><AdminProducts products={products} departments={departments || []} categories={categories || []} onReload={loadProducts} onReloadDepartments={loadDepartments} onReloadCategories={loadCategories} showToast={showToast} onOpenOrders={() => setSubview("admin-orders")} onOpenSales={() => setSubview("admin-sales")} requestConfirm={requestConfirm} c={c} /></Suspense>
+      {(subview === "admin-products" || keepProducts) && isAdmin && (
+        <div style={subview === "admin-products" ? undefined : { display: "none" }}><Suspense fallback={<Spinner c={c} />}><AdminProducts onBackground={setKeepProducts} onOpenProducts={() => setSubview("admin-products")} products={products} departments={departments || []} categories={categories || []} onReload={loadProducts} onReloadDepartments={loadDepartments} onReloadCategories={loadCategories} showToast={showToast} onOpenOrders={() => setSubview("admin-orders")} onOpenSales={() => setSubview("admin-sales")} requestConfirm={requestConfirm} c={c} /></Suspense></div>
       )}
       {subview === "admin-sales" && isTeam && (
         <Suspense fallback={<Spinner c={c} />}><AdminSales products={products || []} departments={departments || []} isAdmin={isAdmin} onOpenOrders={() => setSubview("admin-orders")} onOpenProducts={() => setSubview("admin-products")} showToast={showToast} c={c} /></Suspense>

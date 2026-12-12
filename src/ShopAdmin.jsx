@@ -1,6 +1,7 @@
 // Admin-only screens (products, departments, orders, delivery settings), split
 // out of Shop.jsx so shoppers never download them. Loaded on demand by Shop.jsx.
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { supabase } from "./supabaseClient";
 import { compressImage } from "./utils/imageCompress";
 import { toProxiedUrl } from "./utils/mediaUrl";
@@ -43,8 +44,12 @@ export function stockStatus(p, at = LOW_STOCK_AT) {
   return { level: "low", detail: vs.length ? lowUnits.map((u) => `${u.label} ${u.qty}`).join(", ") : `Only ${lowUnits[0].qty} left` };
 }
 
-export function AdminProducts({ products, departments, categories, onReload, onReloadDepartments, onReloadCategories, showToast, onOpenOrders, onOpenSales, requestConfirm, c }) {
+export function AdminProducts({ products, departments, categories, onReload, onReloadDepartments, onReloadCategories, showToast, onOpenOrders, onOpenSales, onOpenProducts, requestConfirm, onBackground, c }) {
   const [editing, setEditing] = useState(null); // product being edited, or {} for new
+  const [minimized, setMinimized] = useState(false); // form tucked away while its save carries on
+  // Tell the shop to keep this screen alive (hidden) while a save runs in the background.
+  useEffect(() => { onBackground?.(!!editing && minimized); }, [editing, minimized]);
+  useEffect(() => () => onBackground?.(false), []);
   const [managingDepts, setManagingDepts] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [resume, setResume] = useState(null); // { draft, autoSubmit } when reopening unsaved work
@@ -289,12 +294,12 @@ export function AdminProducts({ products, departments, categories, onReload, onR
         ))}
       </div>
 
-      {editing && <ProductFormModal key={editing.id || "new"} product={editing} allProducts={products} departments={departments} categories={categories} onClose={() => { setEditing(null); setResume(null); setTimeout(refreshDrafts, 400); }} onSave={saveProduct} draft={resume?.draft || null} autoSubmit={!!resume?.autoSubmit} c={c} />}
+      {editing && <ProductFormModal key={editing.id || "new"} product={editing} allProducts={products} departments={departments} categories={categories} onClose={() => { setEditing(null); setResume(null); setMinimized(false); setTimeout(refreshDrafts, 400); }} minimized={minimized} onMinimize={() => setMinimized(true)} onRestore={() => { setMinimized(false); onOpenProducts?.(); }} onSave={saveProduct} draft={resume?.draft || null} autoSubmit={!!resume?.autoSubmit} c={c} />}
     </div>
   );
 }
 
-function ProductFormModal({ product, allProducts = [], departments, categories, onClose, onSave, draft = null, autoSubmit = false, c }) {
+function ProductFormModal({ product, allProducts = [], departments, categories, onClose, onSave, draft = null, autoSubmit = false, minimized = false, onMinimize, onRestore, c }) {
   // A saved draft (from a failed save, refresh or accidental close) takes the place of the stored product.
   const D = draft?.snap || null;
   const init = (key, fallback) => (D && key in D ? D[key] : fallback);
@@ -413,7 +418,7 @@ function ProductFormModal({ product, allProducts = [], departments, categories, 
   useEffect(() => { if (!retryInfo?.at) return; const id = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(id); }, [retryInfo]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" style={{ background: "rgba(0,0,0,0.6)" }} onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" style={{ background: "rgba(0,0,0,0.6)", display: minimized ? "none" : undefined }} onClick={onClose}>
       <div className="w-full sm:max-w-sm sm:rounded-2xl rounded-t-2xl p-4 max-h-[85vh] overflow-y-auto" style={{ background: c.bg }} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <div className="font-extrabold uppercase tracking-tight text-lg">{product.id ? "Edit product" : "Add product"}</div>
@@ -631,6 +636,11 @@ function ProductFormModal({ product, allProducts = [], departments, categories, 
                 : <>Restored your unsaved changes{draft?.savedAt ? ` from ${new Date(draft.savedAt).toLocaleString()}` : ""}. Check them and tap Save.</>}
             </div>
           )}
+          {(saving || retryInfo) && (
+            <button onClick={onMinimize} data-testid="continue-to-app" className="w-full font-body text-sm font-semibold py-3 rounded-full mb-2" style={{ background: c.surface, color: c.text, border: `1px solid ${c.borderStrong}` }}>
+              Continue to the app
+            </button>
+          )}
           <button onClick={() => { attemptRef.current = 0; submit(); }} disabled={saving || !name.trim() || !price} className="w-full font-body text-sm font-semibold py-3 rounded-full" style={{ background: SHOP_GOLD, color: "#1a1200", opacity: saving ? 0.6 : 1 }}>
             {saving ? "Saving..." : retryInfo ? "Retry now" : "Save product"}
           </button>
@@ -646,6 +656,14 @@ function ProductFormModal({ product, allProducts = [], departments, categories, 
             }} />
         </div>
       )}
+      {minimized && createPortal(
+        <button onClick={onRestore} data-testid="save-pill"
+          className="fixed left-1/2 -translate-x-1/2 z-[60] font-body text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2"
+          style={{ bottom: "calc(env(safe-area-inset-bottom) + 16px)", background: c.bg, color: c.text, border: `1px solid ${retryInfo ? c.red : c.borderStrong}` }}>
+          {retryInfo
+            ? <>Couldn't save "{name || "product"}"{retryInfo.at ? ` — retrying in ${Math.max(0, Math.ceil((retryInfo.at - Date.now()) / 1000))}s` : ""}. Tap to review</>
+            : <>Saving "{name || "product"}" in the background… tap to view</>}
+        </button>, document.body)}
     </div>
   );
 }
