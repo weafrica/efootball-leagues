@@ -409,7 +409,45 @@ export function ChampionsLeagueHomeSection({ session, c, onOpenChampionsLeague }
 }
 
 // ── Home hero ─────────────────────────────────────────────────────────────
-// The big card at the very top of Home: the face of the app.
+// The big animated banner at the very top of the homepage: the face of the app.
+// Pure CSS animation (no extra packages). Motion switches off automatically for
+// anyone whose phone is set to "reduce motion".
+const GOLD = "#F5C542";
+
+const HERO_CSS = `
+@keyframes cl-aurora { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+@keyframes cl-spin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+@keyframes cl-float { 0%, 100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-9px) rotate(3deg); } }
+@keyframes cl-glow { 0%, 100% { filter: drop-shadow(0 0 8px ${GOLD}88); } 50% { filter: drop-shadow(0 0 22px ${GOLD}); } }
+@keyframes cl-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+@keyframes cl-rise { 0% { transform: translateY(0) scale(.6); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(-150px) scale(1); opacity: 0; } }
+@keyframes cl-border { 0%, 100% { box-shadow: 0 0 0 1px ${GOLD}55, 0 10px 40px -12px ${GOLD}66; } 50% { box-shadow: 0 0 0 1px ${GOLD}cc, 0 10px 54px -8px ${GOLD}aa; } }
+@keyframes cl-tick { 0% { transform: scale(1.18); } 100% { transform: scale(1); } }
+@keyframes cl-shine { 0%, 60% { transform: translateX(-130%) skewX(-20deg); } 100% { transform: translateX(260%) skewX(-20deg); } }
+@keyframes cl-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.03); } }
+@keyframes cl-blink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+.cl-aurora { background-size: 220% 220%; animation: cl-aurora 12s ease-in-out infinite; }
+.cl-rays { animation: cl-spin 30s linear infinite; }
+.cl-trophy { animation: cl-float 5s ease-in-out infinite, cl-glow 3s ease-in-out infinite; }
+.cl-title { background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent; animation: cl-shimmer 5s linear infinite; }
+.cl-spark { animation: cl-rise var(--d) ease-out var(--delay) infinite; }
+.cl-frame { animation: cl-border 3.4s ease-in-out infinite; }
+.cl-tick { animation: cl-tick .35s ease-out; }
+.cl-cta { position: relative; overflow: hidden; animation: cl-pulse 2.6s ease-in-out infinite; }
+.cl-cta::after { content: ""; position: absolute; top: 0; bottom: 0; width: 38%; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); animation: cl-shine 3.6s ease-in-out infinite; }
+.cl-live { animation: cl-blink 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .cl-aurora, .cl-rays, .cl-trophy, .cl-title, .cl-spark, .cl-frame, .cl-tick, .cl-cta, .cl-cta::after, .cl-live { animation: none !important; }
+  .cl-title { -webkit-text-fill-color: currentColor; color: inherit; }
+  .cl-spark { opacity: 0; }
+}`;
+
+// Fixed positions so the sparkles do not jump around on every redraw.
+const SPARKS = [
+  [6, 5, 5.5, 0], [14, 3, 7, 1.4], [22, 6, 6, 2.8], [31, 4, 8, .6], [40, 5, 6.5, 3.4], [49, 3, 7.5, 2],
+  [58, 6, 5.8, 4.1], [66, 4, 7, 1], [74, 5, 6.2, 3], [82, 3, 8, .3], [90, 6, 6.6, 2.2], [96, 4, 7.2, 4.6],
+];
+
 function nextFifthUtc() {
   const now = new Date();
   let d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 5, 15, 0, 0));
@@ -423,7 +461,9 @@ function countdownParts(target, now) {
   return { d: Math.floor(s / 86400), h: Math.floor((s % 86400) / 3600), m: Math.floor((s % 3600) / 60), s: s % 60 };
 }
 
-export function ChampionsLeagueHero({ session, c, onOpenChampionsLeague }) {
+// guest = signed-out visitor: no data is read (the tables are for signed-in
+// players only), the banner just invites them in.
+export function ChampionsLeagueHero({ session, c, onOpenChampionsLeague, guest = false }) {
   const [edition, setEdition] = useState(null);
   const [joined, setJoined] = useState(false);
   const [entrants, setEntrants] = useState(0);
@@ -436,7 +476,7 @@ export function ChampionsLeagueHero({ session, c, onOpenChampionsLeague }) {
 
   useEffect(() => {
     const uid = session?.user?.id;
-    if (!uid) return;
+    if (guest || !uid) return;
     let alive = true;
     supabase.from("champions_league_editions").select("id, edition_number, status, pool_balance, entry_closes_at, group_phase_ends_at, knockout_ends_at")
       .order("edition_number", { ascending: false }).limit(5)
@@ -453,7 +493,7 @@ export function ChampionsLeagueHero({ session, c, onOpenChampionsLeague }) {
         }
       });
     return () => { alive = false; };
-  }, [session?.user?.id]);
+  }, [session?.user?.id, guest]);
 
   const phase = !edition ? "none"
     : edition.status === "open" && now < new Date(edition.entry_closes_at) ? "open"
@@ -465,35 +505,62 @@ export function ChampionsLeagueHero({ session, c, onOpenChampionsLeague }) {
     : nextFifthUtc();
   const label = { open: "Entries close in", groups: "Group stage ends in", knockout: "Final decided in", none: "Next edition opens in" }[phase];
   const cd = countdownParts(target, now);
-  const cta = joined ? "My matches" : phase === "open" ? "Join now" : phase === "none" ? "See past winners" : "Follow along";
+  const cta = guest ? "Sign in to play" : joined ? "My matches" : phase === "open" ? "Join now" : phase === "none" ? "See past winners" : "Follow along";
+  const isLive = phase !== "none";
 
   return (
-    <section onClick={onOpenChampionsLeague} className="relative mt-1 mb-5 rounded-3xl overflow-hidden cursor-pointer"
-      style={{ background: `linear-gradient(135deg, ${c.accent}40, ${c.surface} 60%, ${c.bg})`, border: `1px solid ${c.accent}66`, boxShadow: `0 10px 40px -12px ${c.accent}66` }}>
-      <Trophy size={190} strokeWidth={1} className="absolute -right-6 -bottom-8 pointer-events-none" style={{ color: c.accent, opacity: 0.13 }} />
+    <section onClick={onOpenChampionsLeague} className="cl-frame relative mt-3 mb-5 rounded-3xl overflow-hidden cursor-pointer"
+      style={{ border: `1px solid ${GOLD}66` }}>
+      <style>{HERO_CSS}</style>
+
+      {/* Slowly drifting colour field */}
+      <div className="cl-aurora absolute inset-0"
+        style={{ background: `linear-gradient(120deg, ${c.bg}, ${c.accent}55, ${c.green || c.accent}44, ${GOLD}33, ${c.bg})` }} />
+
+      {/* Rotating beams of light behind the trophy */}
+      <div className="cl-rays absolute pointer-events-none"
+        style={{ top: 64, left: "calc(100% - 66px)", width: 560, height: 560, transform: "translate(-50%, -50%)",
+          background: `repeating-conic-gradient(from 0deg, ${GOLD}2e 0deg 9deg, transparent 9deg 28deg)`,
+          WebkitMaskImage: "radial-gradient(circle, #000 8%, transparent 68%)", maskImage: "radial-gradient(circle, #000 8%, transparent 68%)" }} />
+
+      {/* Rising sparkles */}
+      <div className="absolute inset-x-0 bottom-0 h-40 pointer-events-none overflow-hidden">
+        {SPARKS.map(([left, size, dur, delay], i) => (
+          <span key={i} className="cl-spark absolute rounded-full"
+            style={{ left: `${left}%`, bottom: 0, width: size, height: size, background: i % 3 === 0 ? "#fff" : GOLD, boxShadow: `0 0 8px ${GOLD}`, "--d": `${dur}s`, "--delay": `${delay}s` }} />
+        ))}
+      </div>
+
+      {/* Trophy */}
+      <Trophy size={104} strokeWidth={1.4} fill={`${GOLD}33`} className="cl-trophy absolute pointer-events-none" style={{ right: 14, top: 12, color: GOLD }} />
+
       <div className="relative px-5 pt-5 pb-4">
-        <div className="inline-flex items-center gap-1.5 font-mono text-[10px] tracking-[0.22em] uppercase" style={{ color: c.accent }}>
-          <Trophy size={12} /> {edition ? `Edition ${edition.edition_number}` : "Monthly tournament"}
+        <div className="inline-flex items-center gap-2 font-mono text-[10px] tracking-[0.22em] uppercase" style={{ color: GOLD }}>
+          {isLive && <span className="cl-live inline-block w-1.5 h-1.5 rounded-full" style={{ background: "#ef4444" }} />}
+          {isLive ? "Live" : "Monthly"} · {edition ? `Edition ${edition.edition_number}` : "Tournament"}
         </div>
-        <h2 className="font-display font-extrabold uppercase tracking-tight leading-none mt-1.5" style={{ fontSize: 30 }}>Champions League</h2>
-        <p className="font-body text-xs mt-1.5" style={{ color: c.textDim }}>
-          Groups of 6 · top 2 go through · knockouts decide the champion
+        <h2 className="cl-title font-display font-extrabold uppercase tracking-tight leading-none mt-1.5"
+          style={{ fontSize: 31, backgroundImage: `linear-gradient(100deg, ${c.text} 0%, ${c.text} 38%, ${GOLD} 50%, ${c.text} 62%, ${c.text} 100%)`, maxWidth: "70%" }}>
+          Champions League
+        </h2>
+        <p className="font-body text-xs mt-1.5" style={{ color: c.textDim, maxWidth: "66%" }}>
+          Groups of 6 · top 2 go through · knockouts crown the champion
         </p>
 
-        <div className="flex items-end justify-between mt-4 gap-3">
+        <div className="flex items-end justify-between mt-5 gap-3">
           <div>
             <div className="font-mono text-[9px] uppercase tracking-wider" style={{ color: c.textFaint }}>Prize pool</div>
-            <div className="font-display font-extrabold leading-none" style={{ color: c.accent, fontSize: 34 }}>
-              {goats(edition ? edition.pool_balance : 0)}
+            <div className="font-display font-extrabold leading-none" style={{ color: GOLD, fontSize: 36, textShadow: `0 0 18px ${GOLD}66` }}>
+              {guest ? "Goats" : goats(edition ? edition.pool_balance : 0)}
             </div>
-            {edition && <div className="font-mono text-[10px] mt-1" style={{ color: c.textFaint }}>{entrants} {entrants === 1 ? "player" : "players"} in</div>}
+            {!guest && edition && <div className="font-mono text-[10px] mt-1" style={{ color: c.textFaint }}>{entrants} {entrants === 1 ? "player" : "players"} in</div>}
           </div>
           <div className="text-right">
-            <div className="font-mono text-[9px] uppercase tracking-wider mb-1" style={{ color: c.textFaint }}>{label}</div>
+            <div className="font-mono text-[9px] uppercase tracking-wider mb-1" style={{ color: c.textFaint }}>{guest ? "Next edition opens in" : label}</div>
             <div className="flex gap-1.5 justify-end">
               {[["d", cd.d], ["h", cd.h], ["m", cd.m], ["s", cd.s]].map(([u, v]) => (
-                <div key={u} className="rounded-lg px-2 py-1 text-center" style={{ background: `${c.bg}cc`, border: `1px solid ${c.border}`, minWidth: 38 }}>
-                  <div className="font-display font-extrabold text-base leading-none">{String(v).padStart(2, "0")}</div>
+                <div key={u} className="rounded-lg px-2 py-1 text-center" style={{ background: `${c.bg}d9`, border: `1px solid ${u === "s" ? GOLD + "99" : c.border}`, minWidth: 38 }}>
+                  <div key={u === "s" ? v : "x"} className={`font-display font-extrabold text-base leading-none ${u === "s" ? "cl-tick" : ""}`}>{String(v).padStart(2, "0")}</div>
                   <div className="font-mono text-[8px] uppercase mt-0.5" style={{ color: c.textFaint }}>{u}</div>
                 </div>
               ))}
@@ -502,7 +569,7 @@ export function ChampionsLeagueHero({ session, c, onOpenChampionsLeague }) {
         </div>
 
         <button onClick={(e) => { e.stopPropagation(); onOpenChampionsLeague(); }}
-          className="w-full mt-4 font-body text-sm font-extrabold py-3 rounded-2xl" style={{ background: c.accent, color: c.accentText }}>
+          className="cl-cta w-full mt-4 font-body text-sm font-extrabold py-3 rounded-2xl" style={{ background: GOLD, color: "#1a1300" }}>
           {cta}
         </button>
       </div>
