@@ -93,7 +93,7 @@ function MatchRow({ c, kind, match, name, me, pending, busy, onSubmit, onRespond
   );
 }
 
-export default function ChampionsLeague({ session, c, onBack }) {
+export default function ChampionsLeague({ session, c, onBack, isAdmin = false }) {
   const me = session?.user?.id;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -107,6 +107,7 @@ export default function ChampionsLeague({ session, c, onBack }) {
   const [subs, setSubs] = useState([]);
   const [profiles, setProfiles] = useState({});
   const [amount, setAmount] = useState(MIN_ENTRY);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const current = useMemo(() => editions.find((e) => e.status !== "completed") || editions[0] || null, [editions]);
   const past = useMemo(() => editions.filter((e) => e.status === "completed"), [editions]);
@@ -169,6 +170,8 @@ export default function ChampionsLeague({ session, c, onBack }) {
 
   const join = () => run(() => supabase.rpc("join_champions_league_from_balance", { p_entry_goats: Number(amount) }));
   const submit = (kind, id, h, a) => run(() => supabase.rpc("submit_champions_league_result", { p_kind: kind, p_match_id: id, p_home_score: h, p_away_score: a, p_proof_url: null }));
+  const openEdition = async () => { setConfirmOpen(false); await run(() => supabase.rpc("admin_open_champions_league_edition")); };
+  const payPrizes = (id) => run(() => supabase.rpc("admin_finalize_champions_league_edition", { p_edition_id: id, p_organizer_user_id: me }));
   const respond = (id, accept) => run(() => supabase.rpc("respond_to_champions_league_result", { p_submission_id: id, p_accept: accept }));
 
   const pendingFor = (kind, id) => subs.find((s) => (kind === "group" ? s.fixture_id === id : s.knockout_leg_id === id));
@@ -303,6 +306,39 @@ export default function ChampionsLeague({ session, c, onBack }) {
             </Panel>
           )}
         </>
+      )}
+
+      {isAdmin && (
+        <Panel c={c} title="Admin">
+          {msg && !current && <div className="font-body text-xs mb-2" style={{ color: "#ef4444" }}>{msg}</div>}
+          {!confirmOpen ? (
+            <button disabled={busy} onClick={() => setConfirmOpen(true)}
+              className="w-full font-body text-sm font-bold py-2.5 rounded-xl disabled:opacity-50" style={{ background: c.surfaceHover, color: c.text, border: `1px solid ${c.border}` }}>
+              Open a new edition now
+            </button>
+          ) : (
+            <div className="rounded-xl p-3" style={{ background: c.surfaceHover, border: `1px solid ${c.border}` }}>
+              <p className="font-body text-xs mb-2" style={{ color: c.textDim }}>
+                This opens entries for 3 days, then 9 days of group matches and 3 days of knockouts. Only one edition can be open for entry at a time.
+              </p>
+              <div className="flex gap-2">
+                <button disabled={busy} onClick={openEdition} className="flex-1 font-body text-sm font-bold py-2 rounded-xl disabled:opacity-50" style={{ background: c.accent, color: c.accentText }}>Yes, open it</button>
+                <button onClick={() => setConfirmOpen(false)} className="flex-1 font-body text-sm py-2 rounded-xl" style={{ background: c.bg, color: c.text, border: `1px solid ${c.border}` }}>Cancel</button>
+              </div>
+            </div>
+          )}
+          {past.filter((e) => !e.prizes_paid_at).map((e) => (
+            <div key={e.id} className="mt-3 rounded-xl p-3" style={{ background: c.surfaceHover, border: `1px solid ${c.border}` }}>
+              <div className="font-body text-sm font-semibold">Edition {e.edition_number} is finished, prizes not paid yet</div>
+              <div className="font-body text-xs mt-1" style={{ color: c.textDim }}>
+                Pool {goats(e.pool_balance)}. Winner and runner-up are paid from the pool, and 15% goes to the organizer, which is you.
+              </div>
+              <button disabled={busy} onClick={() => payPrizes(e.id)} className="mt-2 font-body text-xs font-semibold px-3 py-1.5 rounded-full disabled:opacity-50" style={{ background: c.accent, color: c.accentText }}>
+                Pay prizes
+              </button>
+            </div>
+          ))}
+        </Panel>
       )}
 
       {past.length > 0 && (

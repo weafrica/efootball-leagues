@@ -8898,7 +8898,7 @@ export default function App() {
         ) : view === "cashLadder" ? (
           <CashLadder session={session} profile={profile} c={c} onBack={goBack} />
         ) : view === "championsLeague" ? (
-          <ChampionsLeague session={session} c={c} onBack={goBack} />
+          <ChampionsLeague session={session} c={c} onBack={goBack} isAdmin={isAdmin} />
         ) : view === "cashLadderAdmin" && isAdmin ? (
           <CashLadderAdmin c={c} />
         ) : leagues === null ? <Loader c={c} /> : (
