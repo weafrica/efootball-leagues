@@ -4,6 +4,7 @@ import { ShopHeroBanner } from "./ShopHeroBanner.jsx";
 import { logActivity } from "./activityLog";
 import { compressImage } from "./utils/imageCompress";
 import CashLadder from "./CashLadder";
+import ChampionsLeague, { ChampionsLeagueHomeSection } from "./ChampionsLeague";
 import CashLadderAdmin from "./CashLadderAdmin";
 import { proxiedSignedUrl, toProxiedUrl } from "./utils/mediaUrl";
 import { uploadToR2 } from "./utils/r2Upload";
@@ -8790,6 +8791,7 @@ export default function App() {
     // so admins reach it without hunting through the rest of the dock.
     ...(isAdmin ? [{ icon: Trophy, label: "League Ladder (Admin)", onClick: openLeagueLadderTestScreen }] : []),
     { icon: Wallet, label: "League Ladder (Cash Rewards)", onClick: () => setView("cashLadder") },
+    { icon: Trophy, label: "Champions League", onClick: () => setView("championsLeague") },
     ...(isAdmin ? [{ icon: Wallet, label: "League Ladder (Cash Rewards) Admin", onClick: () => setView("cashLadderAdmin") }] : []),
     // First on the list for everyone else — labeled with the player's actual current tier
     // ("League 3", etc.) once myLeagueLadderMembership has loaded, so it
@@ -8895,6 +8897,8 @@ export default function App() {
           </Suspense>
         ) : view === "cashLadder" ? (
           <CashLadder session={session} profile={profile} c={c} onBack={goBack} />
+        ) : view === "championsLeague" ? (
+          <ChampionsLeague session={session} c={c} onBack={goBack} />
         ) : view === "cashLadderAdmin" && isAdmin ? (
           <CashLadderAdmin c={c} />
         ) : leagues === null ? <Loader c={c} /> : (
@@ -8906,7 +8910,7 @@ export default function App() {
                 challenges={challenges} openChallenges={openChallenges} onOpenChallenges={openChallengesScreen}
                 onOpenLogResult={(ch) => setChallengeResultModal({ kind: "challenge", challenge: ch })}
                 onOpenLogResultOpen={(ch) => setChallengeResultModal({ kind: "open", challenge: ch })}
-                ladder={ladderTop5} myLadderRank={myLadderRank} onOpenLadder={openLadderScreen} onOpenLeaderboard={() => setView("leaderboard")} onJoinLadder={joinLadder} onOpenLadderLeague={openLeagueLadder} onOpenCashLadder={() => setView("cashLadder")}
+                ladder={ladderTop5} myLadderRank={myLadderRank} onOpenLadder={openLadderScreen} onOpenLeaderboard={() => setView("leaderboard")} onJoinLadder={joinLadder} onOpenLadderLeague={openLeagueLadder} onOpenCashLadder={() => setView("cashLadder")} onOpenChampionsLeague={() => setView("championsLeague")}
                 myLadderActionCount={myLadderActionCount}
                 onOpen={(id, fixtureId) => { setActiveLeagueId(id); setView("league"); if (fixtureId) setPendingLogFixtureId(fixtureId); }}
                 onCreate={() => setView("create")} onJoin={startJoin} onOpenShop={() => setView("shop")} onOpenTransferMarket={() => setView("transferMarket")} onOpenCompletedLeagues={openCompletedLeaguesScreen} memberAvatars={challengeMembers} allAchievements={allAchievements} ladderChampions={ladderChampions} onAchievementsSynced={loadAllAchievements} myAvatarUrl={profile?.avatar_url}
@@ -11467,7 +11471,7 @@ function LadderMaintenanceModal({ onClose, c }) {
   );
 }
 
-function Home({ leagues, isAdmin, isMemberOf, entryClosed, qualifiesForLeague, myPaymentStatus, canManageLeague, myTeam, onOpen, onCreate, onJoin, onResubmitPayment, session, onToggleLeagueReaction, challenges, openChallenges, onOpenChallenges, onOpenLogResult, onOpenLogResultOpen, ladder, myLadderRank, onOpenLadder, onJoinLadder, onOpenLadderLeague, myLadderActionCount, onOpenLeaderboard, onOpenShop, onOpenTransferMarket, onOpenCompletedLeagues, onOpenCashLadder, memberAvatars, allAchievements, ladderChampions, onAchievementsSynced, myAvatarUrl, weekendOverride, onSetWeekendOverride, showToast, quickActions, onSuggestNotifications, c }) {
+function Home({ leagues, isAdmin, isMemberOf, entryClosed, qualifiesForLeague, myPaymentStatus, canManageLeague, myTeam, onOpen, onCreate, onJoin, onResubmitPayment, session, onToggleLeagueReaction, challenges, openChallenges, onOpenChallenges, onOpenLogResult, onOpenLogResultOpen, ladder, myLadderRank, onOpenLadder, onJoinLadder, onOpenLadderLeague, myLadderActionCount, onOpenLeaderboard, onOpenShop, onOpenTransferMarket, onOpenCompletedLeagues, onOpenCashLadder, onOpenChampionsLeague, memberAvatars, allAchievements, ladderChampions, onAchievementsSynced, myAvatarUrl, weekendOverride, onSetWeekendOverride, showToast, quickActions, onSuggestNotifications, c }) {
   // The per-minute attention-score tick (see LeagueListsSection below) used
   // to live here, which meant the achievements/Wall of Fame/XP-bar/
   // leaderboard machinery below — none of which is time-sensitive — also
@@ -11847,6 +11851,7 @@ function Home({ leagues, isAdmin, isMemberOf, entryClosed, qualifiesForLeague, m
             sits in this spot instead of a banner just pointing at it. */}
         <LadderLeagueSection session={session} isAdmin={isAdmin} onOpenLadderLeague={onOpenLadderLeague} c={c} />
         <CashLadderHomeSection session={session} c={c} onOpenCashLadder={onOpenCashLadder} />
+        <ChampionsLeagueHomeSection session={session} c={c} onOpenChampionsLeague={onOpenChampionsLeague} />
         {/* Weekend League — sits directly below the League Ladder section
             and above the Leaderboard preview, per request. Always
             rendered — the League Ladder pass inside it (LadderWeekendCard)
