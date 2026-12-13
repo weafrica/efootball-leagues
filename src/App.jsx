@@ -9518,7 +9518,7 @@ function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onR
             two that need an account (Stories, Random) prompt sign-in. Eight
             tiles = two tidy rows of four. */}
         <section className="grid grid-cols-4 gap-2 mt-4">
-          <GuestMenuTile icon={Gamepad2} label="eFootball" onClick={() => setGuestLeaguesRevealed(true)} c={c} />
+          <GuestMenuTile icon={Gamepad2} label="eFootball" onClick={() => (signedIn ? signedIn.onContinue() : setGuestLeaguesRevealed(true))} c={c} />
           <GuestMenuTile icon={ShoppingBag} label="Shop" onClick={() => setShopOpen(true)} c={c} />
           <GuestMenuTile icon={Swords} label="Chess" onClick={() => setChessOpen(true)} c={c} />
           <GuestMenuTile icon={Dice5} label="Ludo" onClick={openLudoApp} c={c} />
