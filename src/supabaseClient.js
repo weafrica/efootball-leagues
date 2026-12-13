@@ -39,6 +39,23 @@ export function clearAllAuthStorage() {
   });
 }
 
+// For apps that are "sign in once" by design (the shop app): make the session
+// durable. Turns the preference on, moves a session that was started in
+// sessionStorage (e.g. after a main-app login with "stay signed in" unticked)
+// into localStorage so it survives closing the app, and asks the browser not
+// to evict this site's storage when the device is short on space.
+// Call it once at startup, before the first getSession().
+export function makeSessionSticky() {
+  setStaySignedInPreference(true);
+  try {
+    Object.keys(sessionStorage).filter((k) => k.startsWith("sb-") && k.endsWith("-auth-token")).forEach((k) => {
+      if (!localStorage.getItem(k)) localStorage.setItem(k, sessionStorage.getItem(k));
+      sessionStorage.removeItem(k);
+    });
+  } catch { /* storage unavailable */ }
+  try { navigator.storage?.persist?.(); } catch { /* not supported */ }
+}
+
 // Reads/writes route to localStorage or sessionStorage depending on the
 // preference above, decided fresh on every call — not baked in once at
 // client-creation time — so it still works correctly after the OAuth
@@ -48,6 +65,10 @@ const dynamicStorage = {
   setItem: (key, value) => (staySignedIn() ? localStorage : sessionStorage).setItem(key, value),
   removeItem: (key) => (staySignedIn() ? localStorage : sessionStorage).removeItem(key),
 };
+
+// The shop app is "sign in once": sort the storage out before the client
+// first looks for a saved session.
+try { if (typeof window !== "undefined" && window.location.pathname.startsWith("/shop-app")) makeSessionSticky(); } catch { /* ignore */ }
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: { storage: dynamicStorage, persistSession: true, autoRefreshToken: true },
