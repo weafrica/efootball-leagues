@@ -4063,13 +4063,17 @@ export default function App() {
   // dependency below already handles. Balance updates live via
   // useNetsBalance's Realtime subscription (nets.js), so no manual
   // refresh here — just the toast telling them it landed.
+  // The shop is its own experience: the reward is still claimed there, but
+  // the referee's "+1N for logging in today!" belongs to Matchday, not the shop.
+  const viewRef = useRef(view);
+  viewRef.current = view;
   useEffect(() => {
     if (!session?.user?.id) return;
     (async () => {
       const { data, error } = await supabase.rpc("claim_daily_login_reward");
       if (error) return; // silent — not worth surfacing a toast for a bonus that failed to check
       const result = Array.isArray(data) ? data[0] : data;
-      if (result?.claimed) {
+      if (result?.claimed && viewRef.current !== "shop") {
         showToast(`+${formatNets(1)} for logging in today!`);
       }
     })();
