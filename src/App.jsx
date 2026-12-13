@@ -89,7 +89,7 @@ const LeaderboardPage = lazy(() => import("./Leaderboard.jsx"));
 const openLudoApp = () => { window.location.assign("/ludo/"); };
 const LudoPage = () => null;
 const ChessPage = lazy(() => import("./ChessGame.jsx"));
-import { WelcomeGate, AppHub } from "./WelcomeScreens.jsx";
+import { WelcomeGate, AppHub, displayNameFor } from "./WelcomeScreens.jsx";
 const GlowveldPage = lazy(() => import("./glowveld/GlowveldPage.jsx"));
 const PlanetEarthPage = lazy(() => import("./planetearth/PlanetEarthPage.jsx"));
 const PlanetEarthIcon = ({ size = 20, color = "currentColor", strokeWidth = 2 }) => (<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M2 12h20" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" /></svg>);
@@ -8657,7 +8657,20 @@ export default function App() {
     return <div className="min-h-screen flex items-center justify-center" style={{ background: THEMES.dark.bg }}><Loader c={THEMES.dark} /></div>;
   }
   if (session && !welcomeDone) {
-    return <WelcomeGate c={c} session={session} profile={profile} onContinue={finishWelcome} onSwitch={async () => { finishWelcome(); await signOut(); }} />;
+    // Everyone lands on the same front page, signed in or not. A signed-in
+    // visitor sees it with a "Continue" button instead of the Google sign-in.
+    return (
+      <PublicHome c={c} theme={theme} toggleTheme={toggleTheme} accentKey={accentKey} setAccent={setAccent}
+        onSignIn={() => finishWelcome()} onRequireAuth={() => finishWelcome()}
+        initialShopProductId={shopDeepLinkProductId} startInShop={shopHomeLink}
+        signedIn={{
+          name: displayNameFor(session, profile),
+          avatar: session?.user?.user_metadata?.avatar_url || session?.user?.user_metadata?.picture || null,
+          onContinue: finishWelcome,
+          onOpenShop: () => { finishWelcome(); setView("shop"); },
+          onSwitch: async () => { finishWelcome(); await signOut(); },
+        }} />
+    );
   }
   if (!session) {
     return (
@@ -9125,7 +9138,7 @@ export default function App() {
 // does on its own is offer Google sign-in — every actual action (joining a
 // league, sending a challenge, climbing the ladder) is gated by onRequireAuth,
 // which the parent turns into the AuthPromptModal.
-function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onRequireAuth, initialShopProductId, startInShop }) {
+function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onRequireAuth, initialShopProductId, startInShop, signedIn }) {
   // Accent color (used for primary buttons/highlights throughout this page)
   // is picked from ACCENTS and lives in the app root now — see the comment
   // by accentKey's useState in App() — so whatever a guest picks here is
@@ -9156,6 +9169,13 @@ function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onR
   // deliberately doesn't rewrite the initial history entry, which the shop /
   // Ludo / Chess effects above already manage.
   const [guestApp, setGuestApp] = useState(null);
+  // A signed-in visitor on the front page opens things for real: the shop in
+  // the full app (with their account), anything else by continuing in.
+  useEffect(() => {
+    if (!signedIn) return;
+    if (shopOpen) signedIn.onOpenShop();
+    else if (ludoOpen || chessOpen || guestApp) signedIn.onContinue();
+  }, [shopOpen, ludoOpen, chessOpen, guestApp]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (guestApp) { try { window.history.pushState({ guestAppOpen: true, guestApp }, ""); } catch (e) { /* ignore */ } }
   }, [guestApp]);
@@ -9410,7 +9430,12 @@ function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onR
                 ? <Sun key="sun" size={14} color="#F59E0B" className="animate-theme-icon" />
                 : <Moon key="moon" size={14} color="#6366F1" className="animate-theme-icon" />}
             </button>
-            {(guestLeaguesRevealed || shopOpen) && (
+            {signedIn && (
+              <button onClick={signedIn.onContinue} data-testid="landing-continue-top" className="flex items-center gap-1.5 px-3.5 h-8 rounded-full font-body text-xs font-semibold" style={{ background: c.accent, color: c.accentText }}>
+                Continue
+              </button>
+            )}
+            {!signedIn && (guestLeaguesRevealed || shopOpen) && (
               <button onClick={() => onSignIn(staySignedIn, shopOpen)} className="flex items-center gap-1.5 px-3.5 h-8 rounded-full font-body text-xs font-semibold" style={{ background: c.accent, color: c.accentText }}>
                 <GoogleIcon small /> Sign in
               </button>
@@ -9572,6 +9597,17 @@ function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onR
             is the ask. "Stay signed in" lives here too, right next to the
             button it actually affects, instead of floating on its own. */}
         <div className="mt-10 pt-8 border-t flex flex-col items-center text-center" style={{ borderColor: c.border }}>
+          {signedIn ? (
+            <div data-testid="landing-signed-in" className="flex flex-col items-center">
+              {signedIn.avatar && <img src={signedIn.avatar} alt="" referrerPolicy="no-referrer" className="w-12 h-12 rounded-full mb-2 object-cover" />}
+              <div className="font-body text-xs" style={{ color: c.textFaint }}>Signed in as</div>
+              <div className="font-body font-semibold text-base mb-3 break-words">{signedIn.name}</div>
+              <button onClick={signedIn.onContinue} data-testid="landing-continue" className="inline-flex items-center gap-2 font-body font-semibold px-8 py-3 rounded-full" style={{ background: c.accent, color: c.accentText }}>
+                Continue
+              </button>
+              <button onClick={signedIn.onSwitch} className="font-body text-xs underline mt-3" style={{ color: c.textDim }}>Not you? Use a different account</button>
+            </div>
+          ) : (<>
           <div className="font-body font-semibold text-sm mb-3" style={{ color: c.textDim }}>Ready to get in the game?</div>
           <button onClick={() => onSignIn(staySignedIn)} className="inline-flex items-center gap-3 font-body font-semibold px-6 py-3 rounded-full" style={{ background: c.accent, color: c.accentText }}>
             <GoogleIcon /> Continue with Google
@@ -9583,6 +9619,7 @@ function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onR
             </span>
             <span className="font-body text-xs" style={{ color: c.textDim }}>Stay signed in on this device</span>
           </label>
+          </>)}
         </div>
 
         {/* Shop — moved down here, after the sign-in ask rather than
