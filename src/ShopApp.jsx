@@ -51,6 +51,9 @@ export default function ShopApp() {
 
   // undefined = still checking, null = signed out
   const [session, setSession] = useState(undefined);
+  // Signed-out visitors see the sign-in page every time the app opens; this
+  // only lasts until they pick "Continue as guest" (not remembered).
+  const [guest, setGuest] = useState(false);
   const [profile, setProfile] = useState(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [installEvent, setInstallEvent] = useState(null);
@@ -158,6 +161,17 @@ export default function ShopApp() {
       <main className="max-w-3xl md:max-w-4xl lg:max-w-5xl mx-auto px-4 pb-24">
         {session === undefined ? (
           <div className="py-24 text-center text-sm" style={{ color: c.textFaint }}>Loading…</div>
+        ) : session === null && !guest ? (
+          <div className="py-16 max-w-sm mx-auto text-center" data-testid="shop-signin">
+            <div className="text-3xl font-extrabold uppercase tracking-tight mb-2">Department Store</div>
+            <p className="text-sm mb-8" style={{ color: c.textDim }}>Sign in to order, track your parcels and earn rewards. Sign in once and you stay signed in on this device.</p>
+            <button onClick={signIn} data-testid="landing-signin" className="w-full font-semibold text-sm py-3.5 rounded-full mb-3" style={{ background: c.accent, color: c.accentText }}>
+              Continue with Google
+            </button>
+            <button onClick={() => setGuest(true)} data-testid="landing-guest" className="w-full font-semibold text-sm py-3.5 rounded-full" style={pillStyle}>
+              Continue as guest
+            </button>
+          </div>
         ) : (
           <Suspense fallback={<div className="py-24 text-center text-sm" style={{ color: c.textFaint }}>Loading…</div>}>
             {/* No onBack: the standalone shop app doesn't show the "Other apps"
