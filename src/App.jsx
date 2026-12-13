@@ -113,7 +113,7 @@ import { pickBestVoice } from "./utils/pickBestVoice";
 // rankLadderCupStandings/getOpponentPool stay imported where they're
 // actually consumed (LeagueDetail.jsx) rather than duplicated here.
 import { rankLadderCupStandings, recordLadderCupWin, recordLadderCupDraw, resolveMatchWinner, acceptSecondLife, declineOrExpireSecondLife, createWalkoverClaim, approveWalkoverClaim, rejectWalkoverClaim, finalizeAtCutoff, crownChampion, hasLadderCupCutoffPassed, createLadderCupEntry, reborn, rebirthAnnouncement, LADDER_CUP_RULES } from "./formats/ladderCup.js";
-import {
+import { LayoutGrid,
   Trophy, Plus, Users, Calendar, ChevronRight, X, Check,
   ArrowLeft, Settings2, Moon, Sun, LogOut, Lock, Crown, Layers, Share2, Trash2, Clock, Info,
   Wallet, Upload, Download, CheckCircle2, XCircle, ReceiptText, Shield, Copy, MessageCircle, Search, AlertTriangle,
@@ -8902,7 +8902,7 @@ export default function App() {
   return (
     <div className="min-h-screen transition-colors duration-200" style={{ background: c.bg, color: c.text, fontFamily: "'Barlow Condensed', 'Oswald', sans-serif" }}>
       {view !== "shop" && (
-        <Header view={view} setView={setView} activeLeague={activeLeague} theme={theme} toggleTheme={toggleTheme} c={c} onSignOut={signOut} userEmail={session.user.email}
+        <Header view={view} setView={setView} onOpenOtherApps={goToFrontPage} activeLeague={activeLeague} theme={theme} toggleTheme={toggleTheme} c={c} onSignOut={signOut} userEmail={session.user.email}
           avatarUrl={profile?.avatar_url}
           onEditProfile={() => setEditProfileOpen(true)} isAdmin={isAdmin} onOpenAccounts={() => { setView("accounts"); loadAccounts(); }}
           onOpenActivity={() => { setView("activity"); loadActivityLog(); }}
@@ -11267,7 +11267,7 @@ export function PlayerProfileModal({ username, avatarUrl, rank, isMe, stats, bad
 // accept, both people's WhatsApp icon becomes visible to the other; nobody's
 // number is exposed before that. Declining just tells the sender it was seen.
 
-function Header({ view, setView, activeLeague, theme, toggleTheme, c, onSignOut, userEmail, avatarUrl, onEditProfile, isAdmin, onOpenAccounts, onOpenActivity, onOpenChallenges, challengeBadge, notifications, onOpenSuggestion, onOpenLeaderboard, onOpenLadder, onOpenCompletedLeagues, onOpenCreate, onOpenTutorial, grabbableCount, showInstall, onInstallApp, onShareApp }) {
+function Header({ view, setView, activeLeague, theme, toggleTheme, c, onSignOut, userEmail, avatarUrl, onEditProfile, isAdmin, onOpenAccounts, onOpenActivity, onOpenChallenges, challengeBadge, notifications, onOpenSuggestion, onOpenLeaderboard, onOpenLadder, onOpenCompletedLeagues, onOpenCreate, onOpenTutorial, grabbableCount, showInstall, onInstallApp, onShareApp, onOpenOtherApps }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const menuRef = useRef(null);
@@ -11314,9 +11314,13 @@ function Header({ view, setView, activeLeague, theme, toggleTheme, c, onSignOut,
   return (
     <header className="border-b sticky top-0 backdrop-blur z-40" style={{ borderColor: c.border, background: `${c.bg}F2` }}>
       <div className="max-w-3xl md:max-w-4xl lg:max-w-5xl xl:max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
-        <button onClick={() => setView("home")} data-tour="home-logo" className="flex items-center gap-2 min-w-0">
-          <div className="w-8 h-8 rounded flex items-center justify-center shrink-0" style={{ background: c.green }}><Trophy size={16} color={c.accent} /></div>
-          <div className="text-lg font-extrabold tracking-tight uppercase truncate">Matchday</div>
+        {/* On the eFootball home screen the title reads "Other Apps" and leads back
+            to the front page; inside a league it stays "Matchday" and returns home. */}
+        <button onClick={() => (view === "home" && onOpenOtherApps ? onOpenOtherApps() : setView("home"))} data-tour="home-logo" className="flex items-center gap-2 min-w-0">
+          <div className="w-8 h-8 rounded flex items-center justify-center shrink-0" style={{ background: c.green }}>
+            {view === "home" && onOpenOtherApps ? <LayoutGrid size={16} color={c.accent} /> : <Trophy size={16} color={c.accent} />}
+          </div>
+          <div className="text-lg font-extrabold tracking-tight uppercase truncate">{view === "home" && onOpenOtherApps ? "Other Apps" : "Matchday"}</div>
         </button>
         {view === "league" && activeLeague && activeLeague.teams && activeLeague.fixtures && (
           <div className="hidden sm:block font-mono text-xs uppercase tracking-wider shrink-0" style={{ color: c.textFaint }}>
