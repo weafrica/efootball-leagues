@@ -3910,13 +3910,17 @@ export default function App() {
   // True when the page was opened at plain /shop (the shop's front door, e.g.
   // www.weafrica.co.za/shop) — read once at load, URL left as-is.
   const [shopHomeLink] = useState(() => /^\/shop\/?$/.test(window.location.pathname));
-  // Opening the bare site address always starts on the welcome screen, even
-  // when already signed in (once per browser session). Deep links such as
-  // /shop, /planetearth or shared product links skip it.
+  // Opening the site or the installed app always starts on the front page,
+  // signed in or not, every time it loads. Only a real deep link skips it:
+  // a path such as /shop or /planetearth, or a link carrying its own
+  // parameters (?league=...). Housekeeping parameters (the installed app's
+  // ?source=pwa, tracking tags, the sign-in return) do not count as deep links.
   const [welcomeDone, setWelcomeDone] = useState(() => {
-    try { if (sessionStorage.getItem("wa_welcome_done") === "1") return true; } catch (e) { /* storage unavailable */ }
     const loc = window.location;
-    return !(loc.pathname === "/" || loc.pathname === "") || loc.search.length > 1 || loc.hash.length > 1;
+    if (!(loc.pathname === "/" || loc.pathname === "")) return true;
+    const ignore = /^(source|utm_[a-z]+|fbclid|gclid|code|state|error|error_description|error_code)$/;
+    for (const k of new URLSearchParams(loc.search).keys()) if (!ignore.test(k)) return true;
+    return false;
   });
   // The installed app is usually just paused when it's closed, so reopening it
   // would resume wherever it was (inside Matchday). If it was out of sight for
@@ -3936,7 +3940,7 @@ export default function App() {
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
-  const finishWelcome = () => { try { sessionStorage.setItem("wa_welcome_done", "1"); } catch (e) { /* ignore */ } setWelcomeDone(true); };
+  const finishWelcome = () => { setWelcomeDone(true); };
   // A signed-in person with no game username can use the shop and the other
   // games straight away; the username form only appears once they pick Matchday.
   const [wantsMatchdayProfile, setWantsMatchdayProfile] = useState(false);

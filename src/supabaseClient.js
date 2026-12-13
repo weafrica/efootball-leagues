@@ -66,9 +66,9 @@ const dynamicStorage = {
   removeItem: (key) => (staySignedIn() ? localStorage : sessionStorage).removeItem(key),
 };
 
-// The shop app is "sign in once": sort the storage out before the client
+// The shop, Ludo and Stories apps are "sign in once": sort the storage out before the client
 // first looks for a saved session.
-try { if (typeof window !== "undefined" && window.location.pathname.startsWith("/shop-app")) makeSessionSticky(); } catch { /* ignore */ }
+try { if (typeof window !== "undefined" && /^\/(shop-app|ludo|stories)(\/|$)/.test(window.location.pathname)) makeSessionSticky(); } catch { /* ignore */ }
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: { storage: dynamicStorage, persistSession: true, autoRefreshToken: true },
