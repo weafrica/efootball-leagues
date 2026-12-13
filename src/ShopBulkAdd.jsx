@@ -6,8 +6,7 @@
 //    place and can be retried without creating a duplicate product.
 import React, { useState, useRef } from "react";
 import { supabase } from "./supabaseClient";
-import { compressImage } from "./utils/imageCompress";
-import { uploadToR2 } from "./utils/r2Upload";
+import { uploadPhoto } from "./utils/photoUpload";
 import { X, ImagePlus, Trash2, Check, Loader2, AlertCircle } from "lucide-react";
 
 const GOLD = "#D4A017";
@@ -73,8 +72,7 @@ export default function BulkAddModal({ departments = [], onClose, onDone, showTo
       if (!productId) {
         let image_url = null;
         if (row.file) {
-          const small = await compressImage(row.file, { maxDimension: 1000, quality: 0.85, mimeType: "image/jpeg" });
-          image_url = await uploadToR2("shop-photos", `${Date.now()}-b${index}-${row.id}.jpg`, small);
+          image_url = await uploadPhoto("shop-photos", row.file, { prefix: `b${index}-${row.id}-` });
         }
         const { data, error } = await supabase.from("shop_products").insert({
           name: row.name.trim(), price: Number(row.price) || 0, stock_qty: Math.max(0, parseInt(row.stock, 10) || 0),

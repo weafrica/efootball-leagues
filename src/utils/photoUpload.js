@@ -1,0 +1,44 @@
+// One way to upload a photo, copied from how league photos, result proofs and
+// profile pictures do it (they never fail): shrink the photo, give it a name
+// that matches what it really is, then send it with its real type.
+//
+// On top of that it looks after the cases that used to make product photos
+// fail:
+//   - a photo with no type (these come back blank when a saved draft is
+//     reopened, or from some file pickers) gets its type from the file name;
+//   - a format the server won't take (HEIC from some iPhones, for example) is
+//     redrawn as a normal JPEG first;
+//   - if it still can't be made into a JPEG, PNG, WebP or GIF, the person is
+//     told in plain words instead of getting a vague upload error.
+import { compressImage } from "./imageCompress";
+import { uploadToR2 } from "./r2Upload";
+
+const FILE_ENDING = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
+const TYPE_FROM_ENDING = { jpg: "image/jpeg", jpeg: "image/jpeg", jpe: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", heic: "image/heic", heif: "image/heif" };
+
+function withKnownType(file) {
+  if (file.type) return file;
+  const ending = ((file.name || "").split(".").pop() || "").toLowerCase();
+  const type = TYPE_FROM_ENDING[ending];
+  return type ? new File([file], file.name, { type, lastModified: file.lastModified }) : file;
+}
+
+// Returns the photo's public web address once it is uploaded.
+//   bucket: where it goes (the shop uses "shop-photos")
+//   options.prefix: text put in front of the file name
+//   options.png: keep it a PNG (a photo with its background removed must stay
+//     see-through; a JPEG would turn the clear areas black)
+export async function uploadPhoto(bucket, rawFile, options = {}) {
+  const { prefix = "", maxDimension = 1000, quality = 0.85, png = false } = options;
+  if (!rawFile) throw new Error("No photo was chosen.");
+  const original = withKnownType(rawFile);
+  let file = await compressImage(original, { maxDimension, quality, mimeType: png ? "image/png" : "image/jpeg" });
+  if (!FILE_ENDING[file.type]) {
+    file = await compressImage(original, { maxDimension, quality, mimeType: "image/jpeg", force: true });
+  }
+  if (!FILE_ENDING[file.type]) {
+    throw new Error("That photo's format isn't supported. Choose a JPEG or PNG photo, or take a new photo.");
+  }
+  const path = `${prefix}${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${FILE_ENDING[file.type]}`;
+  return uploadToR2(bucket, path, file, file.type);
+}

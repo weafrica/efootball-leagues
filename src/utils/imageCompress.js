@@ -14,7 +14,9 @@
 // Usage: const smaller = await compressImage(file, { maxDimension: 1600 });
 //        then upload `smaller` exactly where you used to upload `file`.
 export async function compressImage(file, opts = {}) {
-  const { maxDimension = 1600, quality = 0.82, mimeType = "image/jpeg" } = opts;
+  const { maxDimension = 1600, quality = 0.82, mimeType = "image/jpeg", force = false } = opts;
+  // force: redraw the photo even when that does not make it smaller (used to
+  // turn a format the server will not take, such as HEIC, into a normal JPEG).
 
   if (!file || !file.type || !file.type.startsWith("image/")) return file;
   if (file.type === "image/gif" || file.type === "image/svg+xml") return file;
@@ -28,7 +30,7 @@ export async function compressImage(file, opts = {}) {
 
     // Already small on disk and no resize needed — re-encoding would only
     // cost quality for no size win, so skip it.
-    if (scale === 1 && file.size <= 400 * 1024) return file;
+    if (!force && scale === 1 && file.size <= 400 * 1024) return file;
 
     const targetW = Math.max(1, Math.round(width * scale));
     const targetH = Math.max(1, Math.round(height * scale));
@@ -69,9 +71,9 @@ export async function compressImage(file, opts = {}) {
       }
     }
 
-    if (!blob || blob.size >= file.size) return file; // no win, or both paths failed — keep original
+    if (!blob || (!force && blob.size >= file.size)) return file; // no win, or both paths failed — keep original
 
-    const newName = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+    const newName = file.name.replace(/\.[^.]+$/, "") + (mimeType === "image/png" ? ".png" : ".jpg");
     return new File([blob], newName, { type: mimeType, lastModified: Date.now() });
   } catch (e) {
     return file;

@@ -3,9 +3,8 @@
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "./supabaseClient";
-import { compressImage } from "./utils/imageCompress";
 import { toProxiedUrl } from "./utils/mediaUrl";
-import { uploadToR2 } from "./utils/r2Upload";
+import { uploadPhoto } from "./utils/photoUpload";
 import BackgroundRemover from "./BackgroundRemover.jsx";
 import { MessageCustomerButton, MessageTemplatesPanel } from "./ShopMessages.jsx";
 import { ReturnAdminPanel, latestReturn, returnIsOpen } from "./ShopReturns.jsx";
@@ -101,18 +100,10 @@ export function AdminProducts({ products, departments, categories, onReload, onR
     const say = (m) => { progress.lastError = m; showToast(m); };
     let image_url = progress.mainUrl || editing?.image_url || null; let mainPhotoFailed = "";
     if (rawFile && !progress.mainDone) {
-      // A photo cut out by the background remover is a PNG with transparency:
-      // keep it PNG, a JPEG would turn the clear areas black.
-      const file = await compressImage(rawFile, { maxDimension: 1000, quality: 0.85, mimeType: rawFile.name.startsWith("nobg-") ? "image/png" : "image/jpeg" });
-      const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
-      const path = `${Date.now()}.${ext}`;
+      // Same upload route as league photos (see utils/photoUpload.js). A photo
+      // cut out by the background remover stays a PNG so it keeps its clear areas.
       let publicUrl;
-      try {
-        for (let a = 0; a < 2 && !publicUrl; a++) { try { publicUrl = await uploadToR2("shop-photos", path, file); } catch (e2) { mainPhotoFailed = e2.message || String(e2); } }
-      } catch (err) {
-        say(`Couldn't upload image: ${err.message}`);
-        return false;
-      }
+      try { publicUrl = await uploadPhoto("shop-photos", rawFile, { png: (rawFile.name || "").startsWith("nobg-") }); } catch (e2) { mainPhotoFailed = e2.message || String(e2); }
       if (publicUrl) { image_url = publicUrl; progress.mainDone = true; progress.mainUrl = publicUrl; persist(); }
     }
     const hasVariants = (extras.variants || []).length > 0;
@@ -182,10 +173,7 @@ export function AdminProducts({ products, departments, categories, onReload, onR
       let saved = false;
       for (let attempt = 0; attempt < 2 && !saved; attempt++) {
         try {
-          const isPng = (raw.name || "").startsWith("nobg-");
-          const file2 = await compressImage(raw, { maxDimension: 1000, quality: 0.85, mimeType: isPng ? "image/png" : "image/jpeg" });
-          const ext2 = (file2.name.split(".").pop() || "jpg").toLowerCase();
-          const url = await uploadToR2("shop-photos", `${Date.now()}-${ipos}-${attempt}.${ext2}`, file2);
+          const url = await uploadPhoto("shop-photos", raw, { prefix: `${ipos}-`, png: (raw.name || "").startsWith("nobg-") });
           const { error: e } = await supabase.from("shop_product_images").insert({ product_id: productId, url, position: ipos });
           if (e) throw e;
           ipos++; saved = true; progress.doneExtras.push(photoKey); persist();
