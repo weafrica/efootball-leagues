@@ -984,7 +984,7 @@ function DepartmentBrowser({ trust = [], products, departments, categories, load
       {selected !== "all" && selected !== "uncategorized" && departments.some((d) => d.id === selected) && (() => {
         const dept = departments.find((d) => d.id === selected);
         const num = deptNum.get(dept.id);
-        const tint = deptTheme(Math.max(0, grouped.findIndex((g) => g.dept.id === dept.id))).gradient;
+        const tint = rowTheme(Math.floor(Math.max(0, grouped.findIndex((g) => g.dept.id === dept.id)) / gridColsNow())).gradient;
         const all = products.filter((p) => productDepts(p).includes(dept.id));
         const photos = [...new Set(all.map((it) => toProxiedUrl(it.image_url)).filter(Boolean))].slice(0, 4);
         const from = deptFromPrice(all);
@@ -1181,7 +1181,7 @@ function DepartmentStrip({ groups, onSelect, deptNum, c }) {
       <div ref={stripRef} className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1 snap-x" style={{ scrollPaddingLeft: 16 }}>
         {groups.map(({ dept, items }) => {
           const photo = items.find((it) => it.image_url)?.image_url;
-          const tint = DEPT_TINTS[((parseInt(deptNum.get(dept.id), 10) || 1) - 1) % DEPT_TINTS.length];
+          const tint = rowTheme(0).solid;
           return (
             <button key={dept.id} onClick={() => onSelect(dept.id)} className="shrink-0 w-[104px] text-left snap-start" aria-label={`${dept.name}, ${items.length} items`}>
               <span className="block w-[104px] h-[104px] rounded-2xl overflow-hidden relative" style={{ background: tint }}>
@@ -1197,10 +1197,16 @@ function DepartmentStrip({ groups, onSelect, deptNum, c }) {
   );
 }
 
-// A distinct colour theme per department: hues are spread by the golden angle,
-// so neighbouring departments never look alike however many there are.
-function deptTheme(i) {
-  const h = Math.round((i * 137.508 + 20) % 360);
+// One colour per row of departments, reshuffled on every page load: the hues
+// are put in a random order once when the page opens, and row 0, 1, 2... take
+// them in turn, so neighbouring rows never match.
+const ROW_HUES = (() => {
+  const hues = [350, 22, 42, 95, 150, 175, 200, 225, 262, 300, 328];
+  for (let i = hues.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [hues[i], hues[j]] = [hues[j], hues[i]]; }
+  return hues;
+})();
+function rowTheme(row) {
+  const h = ROW_HUES[row % ROW_HUES.length];
   return {
     solid: `hsl(${h}, 70%, 28%)`,
     gradient: `linear-gradient(135deg, hsl(${h}, 72%, 42%), hsl(${h}, 75%, 20%))`,
@@ -1208,8 +1214,20 @@ function deptTheme(i) {
     ring: `hsl(${h}, 85%, 62%)`,
   };
 }
+// How many tiles sit in a row (matches the grid-cols classes below).
+const gridColsNow = () => (typeof window === "undefined" ? 3 : window.innerWidth >= 1024 ? 6 : window.innerWidth >= 640 ? 4 : 3);
+function useGridCols() {
+  const [cols, setCols] = useState(gridColsNow);
+  useEffect(() => {
+    const on = () => setCols(gridColsNow());
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return cols;
+}
 
 function DepartmentGrid({ groups, uncategorizedCount = 0, onSelect, deptNum, c }) {
+  const cols = useGridCols();
   return (
     <section id="shop-departments" className="mb-6" aria-label="Shop by department" data-testid="dept-grid">
       <div className="flex items-baseline justify-between mb-3">
@@ -1218,7 +1236,7 @@ function DepartmentGrid({ groups, uncategorizedCount = 0, onSelect, deptNum, c }
       </div>
       <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
         {groups.map(({ dept, items }, idx) => {
-          const th = deptTheme(idx);
+          const th = rowTheme(Math.floor(idx / cols));
           const photo = items.find((it) => it.image_url)?.image_url;
           return (
             <button key={dept.id} onClick={() => onSelect(dept.id)} aria-label={`${dept.name}, ${items.length} items`}
