@@ -3910,7 +3910,7 @@ export default function App() {
   const [authFromShop, setAuthFromShop] = useState(false); // the prompt was opened from inside the shop, so sign-in should return there
   // True when the page was opened at plain /shop (the shop's front door, e.g.
   // www.weafrica.co.za/shop) — read once at load, URL left as-is.
-  const [shopHomeLink] = useState(() => /^\/shop\/?$/.test(window.location.pathname));
+  const [shopHomeLink, setShopHomeLink] = useState(() => /^\/shop\/?$/.test(window.location.pathname));
   // Opening the site or the installed app always starts on the front page,
   // signed in or not, every time it loads. Only a real deep link skips it:
   // a path such as /shop or /planetearth, or a link carrying its own
@@ -3944,6 +3944,17 @@ export default function App() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
   const finishWelcome = () => { setWelcomeDone(true); };
+  // The shop's "Other apps" button: leave the shop and go back to the front
+  // page (the same page guests see). Any /shop link that opened the shop is
+  // cleared too, or the front page would send the person straight back in.
+  const goToFrontPage = () => {
+    markShopOpen(false);
+    try { if (window.location.pathname.startsWith("/shop")) window.history.replaceState(window.history.state, "", "/"); } catch (e) { /* ignore */ }
+    setShopHomeLink(false);
+    setShopDeepLinkProductId(null);
+    setView("home");
+    setWelcomeDone(false);
+  };
   // Keep a note of whether the shop is open, so a refresh can return to it.
   useEffect(() => { if (session && welcomeDone) markShopOpen(view === "shop"); }, [view, session, welcomeDone]);
   // A signed-in person with no game username can use the shop and the other
@@ -8732,7 +8743,7 @@ export default function App() {
         <div className="min-h-screen" style={{ background: c.bg, color: c.text, fontFamily: "'Barlow Condensed', 'Oswald', sans-serif" }}>
           <main className="max-w-3xl md:max-w-4xl lg:max-w-5xl xl:max-w-6xl mx-auto px-4 pb-24">
             <Suspense fallback={<Loader c={c} />}>
-              <ShopPage c={c} session={session} profile={null} isAdmin={false} onBack={() => setView("home")} initialProductId={shopDeepLinkProductId} />
+              <ShopPage c={c} session={session} profile={null} isAdmin={false} onBack={goToFrontPage} initialProductId={shopDeepLinkProductId} />
             </Suspense>
           </main>
         </div>
@@ -9048,7 +9059,7 @@ export default function App() {
             )}
             {view === "shop" && (
               <Suspense fallback={<Loader c={c} />}>
-                <ShopPage c={c} session={session} profile={profile} isAdmin={isAdmin} onBack={goBack} initialProductId={shopDeepLinkProductId} />
+                <ShopPage c={c} session={session} profile={profile} isAdmin={isAdmin} onBack={goToFrontPage} initialProductId={shopDeepLinkProductId} />
               </Suspense>
             )}
             {view === "transferMarket" && (
