@@ -3918,6 +3918,24 @@ export default function App() {
     const loc = window.location;
     return !(loc.pathname === "/" || loc.pathname === "") || loc.search.length > 1 || loc.hash.length > 1;
   });
+  // The installed app is usually just paused when it's closed, so reopening it
+  // would resume wherever it was (inside Matchday). If it was out of sight for
+  // more than half a minute, start over from the front page instead.
+  useEffect(() => {
+    const standalone = window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
+    if (!standalone) return undefined;
+    let hiddenAt = 0;
+    const onVis = () => {
+      if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+      if (hiddenAt && Date.now() - hiddenAt > 30000) {
+        hiddenAt = 0;
+        try { sessionStorage.removeItem("wa_welcome_done"); } catch (e) { /* ignore */ }
+        window.location.replace("/");
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
   const finishWelcome = () => { try { sessionStorage.setItem("wa_welcome_done", "1"); } catch (e) { /* ignore */ } setWelcomeDone(true); };
   // A signed-in person with no game username can use the shop and the other
   // games straight away; the username form only appears once they pick Matchday.
