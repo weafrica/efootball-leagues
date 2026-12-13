@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense, lazy } from "react";
 import { supabase, setStaySignedInPreference, clearAllAuthStorage } from "./supabaseClient";
+import { RESUME_SHOP, markShopOpen } from "./shopRefresh.js";
 import { ShopHeroBanner } from "./ShopHeroBanner.jsx";
 import { logActivity } from "./activityLog";
 import { compressImage } from "./utils/imageCompress";
@@ -3748,7 +3749,7 @@ export default function App() {
   // the URL/history entry, not the page's in-memory state). Reading it here
   // means a refresh lands back on whichever screen the appNav effect below
   // last recorded, instead of always bouncing to Home.
-  const [view, setView] = useState(() => (window.history.state?.appView ? window.history.state.view : null) || "home");
+  const [view, setView] = useState(() => (window.history.state?.appView ? window.history.state.view : null) || (RESUME_SHOP ? "shop" : "home"));
   useEffect(() => { try { const pth = window.location.pathname; if (/^\/planet-?earth\/?$/i.test(pth)) setView("planetearth"); else if (/^\/(glowveld|vediogame)\/?$/i.test(pth)) setView("glowveld"); } catch (e) { /* ignore */ } }, []);
   // Quick actions dock — floating on every screen (see the root return
   // below), open/closed state lives here rather than inside Home now that
@@ -3916,6 +3917,8 @@ export default function App() {
   // parameters (?league=...). Housekeeping parameters (the installed app's
   // ?source=pwa, tracking tags, the sign-in return) do not count as deep links.
   const [welcomeDone, setWelcomeDone] = useState(() => {
+    // Refreshing while inside the shop stays in the shop (see shopRefresh.js).
+    if (RESUME_SHOP) return true;
     const loc = window.location;
     if (!(loc.pathname === "/" || loc.pathname === "")) return true;
     const ignore = /^(source|utm_[a-z]+|fbclid|gclid|code|state|error|error_description|error_code)$/;
@@ -3941,6 +3944,8 @@ export default function App() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
   const finishWelcome = () => { setWelcomeDone(true); };
+  // Keep a note of whether the shop is open, so a refresh can return to it.
+  useEffect(() => { if (session && welcomeDone) markShopOpen(view === "shop"); }, [view, session, welcomeDone]);
   // A signed-in person with no game username can use the shop and the other
   // games straight away; the username form only appears once they pick Matchday.
   const [wantsMatchdayProfile, setWantsMatchdayProfile] = useState(false);
@@ -9178,7 +9183,9 @@ function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onR
   // instead, and /shop/<id> opens it on that product (initialShopProductId).
   // Either way the shop's "Matchday" link (onBack below) still leads to the
   // quick-actions page (the shop's "Other apps" link) for the other apps and sign-in.
-  const [shopOpen, setShopOpen] = useState(!!initialShopProductId || !!startInShop);
+  const [shopOpen, setShopOpen] = useState(!!initialShopProductId || !!startInShop || RESUME_SHOP);
+  // Same note for visitors who are not signed in (a signed-in visitor's note is kept by the main app).
+  useEffect(() => { if (!signedIn) markShopOpen(shopOpen); }, [shopOpen, signedIn]);
   const [ludoOpen, setLudoOpen] = useState(false);
   // Chess gets the same guest-playable treatment as Ludo — practice
   // board only (no account, no Nets, no RPCs needed for that part).
