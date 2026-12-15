@@ -9471,8 +9471,9 @@ function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onR
                 : <Moon key="moon" size={14} color="#6366F1" className="animate-theme-icon" />}
             </button>
             {signedIn && (
-              <button onClick={signedIn.onContinue} data-testid="landing-continue-top" className="flex items-center gap-1.5 px-3.5 h-8 rounded-full font-body text-xs font-semibold" style={{ background: c.accent, color: c.accentText }}>
-                Continue
+              <button onClick={signedIn.onOpenShop || signedIn.onContinue} data-testid="landing-shop-top" aria-label="Open the WeAfrica shop" title="WeAfrica shop"
+                className="w-8 h-8 rounded-lg overflow-hidden shrink-0 transition-transform duration-150 hover:scale-110 active:scale-90">
+                <img src="/icons/icon-192.png" alt="" className="w-full h-full object-cover" />
               </button>
             )}
             {!signedIn && (guestLeaguesRevealed || shopOpen) && (
