@@ -44,7 +44,7 @@ const TILES = [
   { key: "planetearth", label: "Planet Earth", Icon: Globe2 },
   { key: "ludo", label: "Ludo", Icon: Dices },
   { key: "sesothoMatch", label: "Language Learning", Icon: BookOpen },
-  { key: "stories", label: "Stories", Icon: Gamepad2 },
+  // Stories tile hidden for now (app + data kept)
 ];
 
 export function AppHub({ c, session, onOpen, onMatchday, onSignOut }) {
