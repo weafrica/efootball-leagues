@@ -6,7 +6,7 @@
 // a stale build. All it caches is the bare shell needed to avoid a blank
 // white screen on the rare case of opening the installed app with zero
 // connectivity.
-const CACHE_NAME = "matchday-shell-v1";
+const CACHE_NAME = "matchday-shell-v2"; // v2: starts fresh, clearing saved copies that went out of date after updates
 const SHELL_URLS = ["/", "/manifest.webmanifest", "/splash.jpg"];
 
 // Rapid Cup league-start alarm — locally-shown notifications only (no
@@ -278,10 +278,19 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+        // Only keep good answers. After an update the server answers a request
+        // for an old app file with the home web page instead; keeping that
+        // would make the app fail to start (stuck on the splash photo).
+        const isPage = request.mode === "navigate";
+        const answeredWithAPage = !isPage && /text\/html/i.test(response.headers.get("content-type") || "");
+        if (response.ok && !answeredWithAPage) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+        }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match("/")))
+      // Offline: a saved copy of the same thing, or (for opening the app) the
+      // saved home page. Never hand a web page back for a script or style file.
+      .catch(() => caches.match(request).then((cached) => cached || (request.mode === "navigate" ? caches.match("/") : Response.error())))
   );
 });

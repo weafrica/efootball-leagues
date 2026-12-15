@@ -83,6 +83,24 @@
   </head>
   <body>
     <div id="splash"></div>
+    <script>
+      // Self-repair. If the app has not started (an out-of-date saved copy can
+      // fail to load after an update), clear the saved copies and reload once,
+      // instead of leaving the person stuck on the splash photo. The service
+      // worker itself is left alone, so notifications keep working.
+      (function () {
+        function repair() {
+          if (window.__appStarted) return;
+          try { if (sessionStorage.getItem("wa_selfheal")) return; sessionStorage.setItem("wa_selfheal", "1"); } catch (e) { return; }
+          var done = function () { location.reload(); };
+          if (window.caches && caches.keys) {
+            caches.keys().then(function (names) { return Promise.all(names.map(function (n) { return caches.delete(n); })); }).then(done, done);
+          } else { done(); }
+        }
+        window.addEventListener("error", function (e) { if (e && e.target && e.target.tagName === "SCRIPT") repair(); }, true);
+        setTimeout(repair, 12000);
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

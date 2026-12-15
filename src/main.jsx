@@ -40,6 +40,9 @@ ReactDOM.createRoot(document.getElementById("root")).render(
   </React.StrictMode>
 );
 
+// Tell the self-repair check in index.html that the app has started.
+window.__appStarted = true;
+
 // Fades out the full-bleed launch splash (see the inline #splash markup in
 // index.html) once the app has actually painted, rather than the instant
 // React.render() returns — render() only schedules the commit, it doesn't
