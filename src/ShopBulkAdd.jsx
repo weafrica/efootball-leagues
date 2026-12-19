@@ -4,6 +4,7 @@
 //  - Fill in name / price / stock per row, pick a department for all of them,
 //    then "Add all". Photos upload a few at a time; a row that fails keeps its
 //    place and can be retried without creating a duplicate product.
+import { holdAwake } from "./utils/keepAwake.js";
 import React, { useState, useRef } from "react";
 import { supabase } from "./supabaseClient";
 import { uploadPhoto } from "./utils/photoUpload";
@@ -99,9 +100,10 @@ export default function BulkAddModal({ departments = [], onClose, onDone, showTo
     const bad = todo.find((r) => rowProblem(r));
     if (bad) { patch(bad.id, { error: rowProblem(bad) }); showToast("Some rows still need a name or price."); return; }
     setBusy(true);
+    const release = holdAwake();
     let next = 0, ok = 0;
     const worker = async () => { while (next < todo.length) { const i = next++; if (await saveRow(todo[i], i)) ok++; } };
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker));
+    try { await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker)); } finally { release(); }
     setBusy(false);
     await onDone();
     const failed = todo.length - ok;

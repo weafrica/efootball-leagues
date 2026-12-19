@@ -2,6 +2,7 @@
 // out of Shop.jsx so shoppers never download them. Loaded on demand by Shop.jsx.
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { holdAwake } from "./utils/keepAwake.js";
 import { supabase } from "./supabaseClient";
 import { toProxiedUrl } from "./utils/mediaUrl";
 import { uploadPhoto } from "./utils/photoUpload";
@@ -382,11 +383,13 @@ function ProductFormModal({ product, allProducts = [], departments, categories, 
     clearTimeout(timerRef.current); setRetryInfo(null); setSaving(true);
     statusRef.current = "pending";
     await writeDraft(); // recorded BEFORE the network work, so a refresh mid-save still resumes
+    const release = holdAwake(); // screen stays on, and closing the page asks first, while it saves
     let ok = false;
     try {
       ok = await onSave({ name: name.trim(), description, price, compare_at_price: compareAt, facebook_url: facebookUrl, stock_qty: stockQty, active,
       weight_kg: weightKg, length_cm: lengthCm, width_cm: widthCm, height_cm: heightCm, personalisable, personalise_label: personaliseLabel, exclude_from_catalogue: excludeCatalogue, quote_only: quoteOnly, tags: tagsText, sku: skuText, barcode: barcodeText, preorder, preorder_note: preorderNote }, file, { variants, breaks, keptImages, newImages, departmentIds: deptIds, bundle: bundle.filter((b) => b.product_id && Number(b.qty) >= 1), categoryIds: catIds , progress: progressRef.current, onProgress: () => writeDraft() });
     } catch (e) { progressRef.current.lastError = e?.message || "Something went wrong"; }
+    release();
     busyRef.current = false;
     setSaving(false);
     if (ok) { finishedRef.current = true; await delDraft(DRAFT_KEY); onClose(); return; }
