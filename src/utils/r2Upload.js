@@ -74,8 +74,20 @@ async function uploadViaServer(pathname, file, contentType) {
 // later uploads go straight through our server instead of waiting again.
 let directBlocked = false;
 
+// Photos here are compressed to a few hundred KB, so the most dependable route
+// is our own server: one same-origin request (no CORS, no third-party host
+// that some wifi/ISP setups block). The direct browser-to-R2 upload is the
+// backup, and the main route only for files too big for a server request.
+const VIA_SERVER_MAX = 3.5 * 1024 * 1024;
+
 async function attemptUpload(pathname, file, contentType) {
-  if (directBlocked) return uploadViaServer(pathname, file, contentType);
+  let serverErr = null;
+  if (file.size <= VIA_SERVER_MAX) {
+    try { return await uploadViaServer(pathname, file, contentType); }
+    catch (e) { if (!(e instanceof RetryableError)) throw e; serverErr = e; /* try the direct route below */ }
+  } else if (directBlocked) {
+    return uploadViaServer(pathname, file, contentType); // too big for a server request, but direct is blocked: surfaces the clear "too large" error
+  }
   let url, publicUrl;
   try {
     const tokenRes = await timedFetch("/api/r2-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pathname, contentType }) });
@@ -87,14 +99,17 @@ async function attemptUpload(pathname, file, contentType) {
     }
     ({ url, publicUrl } = await tokenRes.json());
   } catch (e) {
-    if (e instanceof RetryableError || !(e instanceof TypeError || e.name === "AbortError")) throw e;
-    return uploadViaServer(pathname, file, contentType); // couldn't reach the mint route: try the server upload
+    if (serverErr) throw serverErr;
+    if (e instanceof RetryableError) throw e;
+    if (e instanceof TypeError || e.name === "AbortError") throw new RetryableError(`${FRIENDLY} (${e.name === "AbortError" ? "timed out" : e.message})`);
+    throw e;
   }
   try {
     const putRes = await timedFetch(url, { method: "PUT", headers: { "Content-Type": contentType }, body: file }, DIRECT_TIMEOUT_MS);
     if (putRes.ok) return publicUrl;
     directBlocked = true;
-  } catch (e) { directBlocked = true; /* "Failed to fetch" / timeout: CORS or network. Fall through to the server route. */ }
+  } catch (e) { directBlocked = true; /* "Failed to fetch" / timeout: CORS or network */ }
+  if (serverErr) throw serverErr; // both routes failed: report the server's error and let the retry loop go again
   return uploadViaServer(pathname, file, contentType);
 }
 
