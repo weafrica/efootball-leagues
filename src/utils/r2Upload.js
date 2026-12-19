@@ -74,17 +74,73 @@ async function uploadViaServer(pathname, file, contentType) {
 // later uploads go straight through our server instead of waiting again.
 let directBlocked = false;
 
+// For networks that drop one big upload request but pass small ones: send the
+// file as many small base64 JSON pieces (a few at a time, each retried), then
+// ask the server to stitch them together.
+const CHUNK_BYTES = 48 * 1024;
+const CHUNK_TIMEOUT_MS = 25000;
+async function toBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  return btoa(bin);
+}
+async function postJson(body, tries = 4) {
+  let last;
+  for (let t = 0; t < tries; t++) {
+    try {
+      const res = await timedFetch("/api/r2-upload-chunked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, CHUNK_TIMEOUT_MS);
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) return json;
+      if (res.status >= 500 || res.status === 429) { last = new RetryableError(`${json.error || FRIENDLY} (server ${res.status})`); }
+      else { const e = new Error(`${json.error || FRIENDLY} (server ${res.status})`); e.status = res.status; e.missing = json.missing; throw e; }
+    } catch (e) {
+      if (e.status) throw e;
+      last = new RetryableError(`${FRIENDLY} (piece upload: ${e.name === "AbortError" ? "timed out" : e.message})`);
+    }
+    await sleep(600 * (t + 1));
+  }
+  throw last;
+}
+async function uploadInPieces(pathname, file, contentType) {
+  const id = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`).replace(/[^A-Za-z0-9-]/g, "");
+  const n = Math.max(1, Math.ceil(file.size / CHUNK_BYTES));
+  const sendPiece = async (i) => postJson({ action: "chunk", id, i, data: await toBase64(file.slice(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES)) });
+  let next = 0;
+  const worker = async () => { while (next < n) { const i = next++; await sendPiece(i); } };
+  await Promise.all(Array.from({ length: Math.min(3, n) }, worker));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const out = await postJson({ action: "finish", id, n, pathname, contentType });
+      return out.publicUrl;
+    } catch (e) {
+      if (e.status === 409 && Number.isInteger(e.missing) && attempt < 3) { await sendPiece(e.missing); continue; } // a piece didn't land: resend just that one
+      throw e;
+    }
+  }
+}
+// After the first time a single big request fails to even connect on this
+// network, go straight to pieces for the rest of this tab's uploads.
+let bigRequestsBlocked = false;
+
 // Photos here are compressed to a few hundred KB, so the most dependable route
 // is our own server: one same-origin request (no CORS, no third-party host
 // that some wifi/ISP setups block). The direct browser-to-R2 upload is the
 // backup, and the main route only for files too big for a server request.
 const VIA_SERVER_MAX = 3.5 * 1024 * 1024;
+const MAX_PIECES_BYTES = 8 * 1024 * 1024;
 
 async function attemptUpload(pathname, file, contentType) {
+  if (bigRequestsBlocked && file.size <= MAX_PIECES_BYTES) return uploadInPieces(pathname, file, contentType);
   let serverErr = null;
   if (file.size <= VIA_SERVER_MAX) {
     try { return await uploadViaServer(pathname, file, contentType); }
-    catch (e) { if (!(e instanceof RetryableError)) throw e; serverErr = e; /* try the direct route below */ }
+    catch (e) {
+      if (!(e instanceof RetryableError)) throw e;
+      serverErr = e;
+      bigRequestsBlocked = true;
+      try { return await uploadInPieces(pathname, file, contentType); } catch (e2) { if (!(e2 instanceof RetryableError)) throw e2; serverErr = e2; }
+    }
   } else if (directBlocked) {
     return uploadViaServer(pathname, file, contentType); // too big for a server request, but direct is blocked: surfaces the clear "too large" error
   }
@@ -109,7 +165,7 @@ async function attemptUpload(pathname, file, contentType) {
     if (putRes.ok) return publicUrl;
     directBlocked = true;
   } catch (e) { directBlocked = true; /* "Failed to fetch" / timeout: CORS or network */ }
-  if (serverErr) throw serverErr; // both routes failed: report the server's error and let the retry loop go again
+  if (serverErr) throw serverErr; // every route failed: report the last server error and let the retry loop go again
   return uploadViaServer(pathname, file, contentType);
 }
 
