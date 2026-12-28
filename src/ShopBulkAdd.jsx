@@ -8,6 +8,7 @@ import { holdAwake, notifyIfAway } from "./utils/keepAwake.js";
 import React, { useState, useRef } from "react";
 import { supabase } from "./supabaseClient";
 import { uploadPhoto, preloadPhoto } from "./utils/photoUpload";
+import { newId } from "./utils/newId.js";
 import { X, ImagePlus, Trash2, Check, Loader2, AlertCircle } from "lucide-react";
 
 const GOLD = "#D4A017";
@@ -76,10 +77,14 @@ export default function BulkAddModal({ departments = [], onClose, onDone, showTo
         if (row.file) {
           image_url = await uploadPhoto("shop-photos", row.file, { prefix: `b${index}-${row.id}-` });
         }
-        const { data, error } = await supabase.from("shop_products").insert({
-          name: row.name.trim(), price: Number(row.price) || 0, stock_qty: Math.max(0, parseInt(row.stock, 10) || 0),
+        // The id is made first and kept on the row, so a retry after a lost reply
+        // updates the same product rather than adding another.
+        const pendingId = row.pendingId || newId();
+        if (!row.pendingId) patch(row.id, { pendingId });
+        const { data, error } = await supabase.from("shop_products").upsert({
+          id: pendingId, name: row.name.trim(), price: Number(row.price) || 0, stock_qty: Math.max(0, parseInt(row.stock, 10) || 0),
           sku: row.sku.trim() || null, image_url, active,
-        }).select("id").single();
+        }, { onConflict: "id" }).select("id").single();
         if (error) throw new Error(/shop_products_sku_uniq/.test(error.message) ? "That SKU is already used" : error.message);
         productId = data.id;
         patch(row.id, { productId }); // a retry from here on never creates a second product

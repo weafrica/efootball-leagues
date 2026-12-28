@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { holdAwake, notifyIfAway } from "./utils/keepAwake.js";
+import { newId } from "./utils/newId.js";
 import { supabase } from "./supabaseClient";
 import { toProxiedUrl } from "./utils/mediaUrl";
 import { uploadPhoto, preloadPhoto } from "./utils/photoUpload";
@@ -59,7 +60,13 @@ export function AdminProducts({ products, departments, categories, onReload, onR
   const [draftNotes, setDraftNotes] = useState([]); // unsaved drafts offered back to the admin
   const draftsChecked = useRef(false);
   const refreshDrafts = async () => setDraftNotes(await listDrafts());
-  const openFresh = async (p) => { await delDraft(p.id || "new"); setDraftNotes((ds) => ds.filter((d) => d.key !== (p.id || "new"))); setResume(null); setEditing(p); };
+  // A product that was only partly saved is still linked to its saved-on-this-device draft;
+  // opening it should finish that one, not start a second copy.
+  const unfinishedDraftFor = (p) => draftNotes.find((d) => !d.productId && (d.progress?.createdId === p.id || d.progress?.pendingId === p.id));
+  const openFresh = async (p) => {
+    if (p.id) { await delDraft(p.id); setDraftNotes((ds) => ds.filter((d) => d.key !== p.id)); }
+    setResume(null); setEditing(p);
+  };
   const openDraft = (d, autoSubmit = false) => {
     const p = d.productId ? (products || []).find((x) => x.id === d.productId) : {};
     if (!p) { delDraft(d.key); refreshDrafts(); return; } // the product was deleted since
@@ -97,7 +104,9 @@ export function AdminProducts({ products, departments, categories, onReload, onR
     // or after a page refresh) carries on from there instead of starting over or
     // creating a second copy of the product.
     const progress = extras.progress || { createdId: null, coreDone: false, mainDone: false, mainUrl: null, doneExtras: [], lastError: "" };
+    if (!progress.extraUrls) progress.extraUrls = {}; // photo -> its web address, so a retry never uploads (and adds) it twice
     const persist = () => { try { extras.onProgress?.(); } catch { /* ignore */ } };
+    const persistNow = async () => { try { await extras.onProgress?.(); } catch { /* ignore */ } };
     const say = (m) => { progress.lastError = m; showToast(m); };
     let image_url = progress.mainUrl || editing?.image_url || null; let mainPhotoFailed = "";
     // Extra photos start uploading now, alongside the main one (three at a time),
@@ -105,10 +114,15 @@ export function AdminProducts({ products, departments, categories, onReload, onR
     const extraKey = (raw) => `${raw.name}|${raw.size}|${raw.lastModified}`;
     const extraJobs = (extras.newImages || []).map((raw, idx) => {
       if (progress.doneExtras.includes(extraKey(raw))) return null; // already on the server from an earlier try
+      if (progress.extraUrls[extraKey(raw)]) return Promise.resolve({ url: progress.extraUrls[extraKey(raw)] }); // uploaded earlier, just not attached yet
       return (async () => {
         let lastErr;
         for (let attempt = 0; attempt < 2; attempt++) {
-          try { return { url: await uploadPhoto("shop-photos", raw, { prefix: `${idx}-`, png: (raw.name || "").startsWith("nobg-") }) }; } catch (err) { lastErr = err; }
+          try {
+            const url = await uploadPhoto("shop-photos", raw, { prefix: `${idx}-`, png: (raw.name || "").startsWith("nobg-") });
+            progress.extraUrls[extraKey(raw)] = url; persist();
+            return { url };
+          } catch (err) { lastErr = err; }
         }
         return { error: lastErr };
       })();
@@ -130,7 +144,11 @@ export function AdminProducts({ products, departments, categories, onReload, onR
     if (productId) {
       ({ error } = await supabase.from("shop_products").update(payload).eq("id", productId));
     } else {
-      const res = await supabase.from("shop_products").insert(hasVariants ? { ...payload, stock_qty: 0 } : payload).select("id").single();
+      // The new product gets its id now and the id is written to the device first,
+      // so if the reply is lost (signal drops after the server saved it) the retry
+      // updates this same product instead of adding a second copy.
+      if (!progress.pendingId) { progress.pendingId = newId(); await persistNow(); }
+      const res = await supabase.from("shop_products").upsert({ id: progress.pendingId, ...(hasVariants ? { ...payload, stock_qty: 0 } : payload) }, { onConflict: "id" }).select("id").single();
       error = res.error; productId = res.data?.id; if (productId) { progress.createdId = productId; persist(); }
     }
     if (error) { say(/shop_products_sku_uniq/.test(error.message) ? "That SKU is already used by another product." : `Couldn't save product: ${error.message}`); return false; }
@@ -190,8 +208,11 @@ export function AdminProducts({ products, departments, categories, onReload, onR
       try {
         const r = await extraJobs[k]; // usually finished already: the upload began when the photo was chosen
         if (r.error) throw r.error;
-        const { error: e } = await supabase.from("shop_product_images").insert({ product_id: productId, url: r.url, position: ipos });
-        if (e) throw e;
+        const { data: already } = await supabase.from("shop_product_images").select("id").eq("product_id", productId).eq("url", r.url).limit(1);
+        if (!already?.length) {
+          const { error: e } = await supabase.from("shop_product_images").insert({ product_id: productId, url: r.url, position: ipos });
+          if (e) throw e;
+        }
         ipos++; saved = true; progress.doneExtras.push(photoKey); persist();
       } catch (err) { lastPhotoError = err.message || String(err); }
       if (!saved) failedPhotos.push(raw.name || "photo");
@@ -258,7 +279,7 @@ export function AdminProducts({ products, departments, categories, onReload, onR
         <div key={d.key} data-testid="draft-banner" className="mb-3 rounded-xl p-3 flex items-center gap-2 font-body text-xs" style={{ background: c.surface, border: `1px solid ${SHOP_GOLD}`, color: c.textDim }}>
           <div className="min-w-0 flex-1">
             <b style={{ color: c.text }}>Unsaved {d.productId ? "changes to" : "new product"}: {d.name || "Untitled"}</b>
-            <div>{d.status === "pending" ? "A save didn't finish." : "You didn't save this."} Kept on this device.</div>
+            <div>{d.status === "pending" ? "A save didn't finish." : "You didn't save this."} Kept on this device.{d.progress?.createdId ? " Part of it is already in the shop — finishing completes that product, it won't be added again." : ""}</div>
           </div>
           <button onClick={() => openDraft(d, d.status === "pending")} className="font-semibold px-3 py-1.5 rounded-full shrink-0" style={{ background: SHOP_GOLD, color: "#1a1200" }}>{d.status === "pending" ? "Finish saving" : "Continue"}</button>
           <button onClick={async () => { await delDraft(d.key); refreshDrafts(); }} className="font-semibold px-3 py-1.5 rounded-full shrink-0" style={{ background: c.surfaceHover, color: c.text }}>Discard</button>
@@ -296,7 +317,7 @@ export function AdminProducts({ products, departments, categories, onReload, onR
                 })()}
               </div>
             </div>
-            <button onClick={() => openFresh(p)} className="font-body text-[11px] font-semibold px-2.5 py-1.5 rounded-full shrink-0" style={{ background: c.surfaceHover, color: c.text }}>Edit</button>
+            <button onClick={() => { const u = unfinishedDraftFor(p); if (u) openDraft(u, false); else openFresh(p); }} className="font-body text-[11px] font-semibold px-2.5 py-1.5 rounded-full shrink-0" style={unfinishedDraftFor(p) ? { background: SHOP_GOLD, color: "#1a1200" } : { background: c.surfaceHover, color: c.text }}>{unfinishedDraftFor(p) ? "Finish" : "Edit"}</button>
             <button onClick={() => deleteProduct(p)} className="w-7 h-7 flex items-center justify-center rounded-full shrink-0" style={{ color: c.red }}><Trash2 size={13} /></button>
           </div>
         ))}
@@ -364,7 +385,9 @@ function ProductFormModal({ product, allProducts = [], departments, categories, 
   // The form is copied to this device as you type (photos included). If a save
   // fails it is retried on its own, and after a refresh or crash the admin
   // reopens the form and finishes the save without being asked.
-  const DRAFT_KEY = product.id || "new";
+  // Each new product gets its own draft slot, so two unfinished new products never overwrite each other.
+  const [newDraftKey] = useState(() => draft?.key || `new:${newId()}`);
+  const DRAFT_KEY = product.id || newDraftKey;
   const progressRef = useRef(draft?.progress || { createdId: null, coreDone: false, mainDone: false, mainUrl: null, doneExtras: [], lastError: "" });
   // Start sending photos the moment they are chosen, so by the time Save is
   // tapped they are usually already uploaded and Save is nearly instant.
