@@ -7,7 +7,7 @@
 import { holdAwake, notifyIfAway } from "./utils/keepAwake.js";
 import React, { useState, useRef } from "react";
 import { supabase } from "./supabaseClient";
-import { uploadPhoto } from "./utils/photoUpload";
+import { uploadPhoto, preloadPhoto } from "./utils/photoUpload";
 import { X, ImagePlus, Trash2, Check, Loader2, AlertCircle } from "lucide-react";
 
 const GOLD = "#D4A017";
@@ -57,6 +57,7 @@ export default function BulkAddModal({ departments = [], onClose, onDone, showTo
   const patch = (id, change) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...change } : r)));
   const addPhotos = (files) => {
     const list = Array.from(files || []).filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic)$/i.test(f.name));
+    list.forEach((f) => preloadPhoto("shop-photos", f)); // uploading begins now, while the prices are being typed
     setRows((rs) => [...rs, ...list.map((file) => ({ id: ++rowSeq, file, preview: URL.createObjectURL(file), name: nameFromFile(file.name), price: "", stock: "1", sku: "", status: "idle", error: "", productId: null }))]);
   };
   const addPasted = () => {

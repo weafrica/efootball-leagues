@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { holdAwake, notifyIfAway } from "./utils/keepAwake.js";
 import { supabase } from "./supabaseClient";
 import { toProxiedUrl } from "./utils/mediaUrl";
-import { uploadPhoto } from "./utils/photoUpload";
+import { uploadPhoto, preloadPhoto } from "./utils/photoUpload";
 import BackgroundRemover from "./BackgroundRemover.jsx";
 import { MessageCustomerButton, MessageTemplatesPanel } from "./ShopMessages.jsx";
 import { ReturnAdminPanel, latestReturn, returnIsOpen } from "./ShopReturns.jsx";
@@ -100,6 +100,19 @@ export function AdminProducts({ products, departments, categories, onReload, onR
     const persist = () => { try { extras.onProgress?.(); } catch { /* ignore */ } };
     const say = (m) => { progress.lastError = m; showToast(m); };
     let image_url = progress.mainUrl || editing?.image_url || null; let mainPhotoFailed = "";
+    // Extra photos start uploading now, alongside the main one (three at a time),
+    // instead of waiting for their turn after everything else has been saved.
+    const extraKey = (raw) => `${raw.name}|${raw.size}|${raw.lastModified}`;
+    const extraJobs = (extras.newImages || []).map((raw, idx) => {
+      if (progress.doneExtras.includes(extraKey(raw))) return null; // already on the server from an earlier try
+      return (async () => {
+        let lastErr;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try { return { url: await uploadPhoto("shop-photos", raw, { prefix: `${idx}-`, png: (raw.name || "").startsWith("nobg-") }) }; } catch (err) { lastErr = err; }
+        }
+        return { error: lastErr };
+      })();
+    });
     if (rawFile && !progress.mainDone) {
       // Same upload route as league photos (see utils/photoUpload.js). A photo
       // cut out by the background remover stays a PNG so it keeps its clear areas.
@@ -168,18 +181,19 @@ export function AdminProducts({ products, departments, categories, onReload, onR
     // ones that still fail are reported together after the others are saved.
     const failedPhotos = [];
     let lastPhotoError = "";
-    for (const raw of extras.newImages || []) {
-      const photoKey = `${raw.name}|${raw.size}|${raw.lastModified}`;
-      if (progress.doneExtras.includes(photoKey)) { ipos++; continue; } // already on the server from an earlier try
+    const newImgs = extras.newImages || [];
+    for (let k = 0; k < newImgs.length; k++) {
+      const raw = newImgs[k];
+      const photoKey = extraKey(raw);
+      if (!extraJobs[k]) { ipos++; continue; } // already on the server from an earlier try
       let saved = false;
-      for (let attempt = 0; attempt < 2 && !saved; attempt++) {
-        try {
-          const url = await uploadPhoto("shop-photos", raw, { prefix: `${ipos}-`, png: (raw.name || "").startsWith("nobg-") });
-          const { error: e } = await supabase.from("shop_product_images").insert({ product_id: productId, url, position: ipos });
-          if (e) throw e;
-          ipos++; saved = true; progress.doneExtras.push(photoKey); persist();
-        } catch (err) { lastPhotoError = err.message || String(err); }
-      }
+      try {
+        const r = await extraJobs[k]; // usually finished already: the upload began when the photo was chosen
+        if (r.error) throw r.error;
+        const { error: e } = await supabase.from("shop_product_images").insert({ product_id: productId, url: r.url, position: ipos });
+        if (e) throw e;
+        ipos++; saved = true; progress.doneExtras.push(photoKey); persist();
+      } catch (err) { lastPhotoError = err.message || String(err); }
       if (!saved) failedPhotos.push(raw.name || "photo");
     }
     if (failedPhotos.length || mainPhotoFailed) {
@@ -352,6 +366,16 @@ function ProductFormModal({ product, allProducts = [], departments, categories, 
   // reopens the form and finishes the save without being asked.
   const DRAFT_KEY = product.id || "new";
   const progressRef = useRef(draft?.progress || { createdId: null, coreDone: false, mainDone: false, mainUrl: null, doneExtras: [], lastError: "" });
+  // Start sending photos the moment they are chosen, so by the time Save is
+  // tapped they are usually already uploaded and Save is nearly instant.
+  useEffect(() => {
+    if (file && !progressRef.current.mainDone) preloadPhoto("shop-photos", file, { png: (file.name || "").startsWith("nobg-") });
+  }, [file]);
+  useEffect(() => {
+    newImages.forEach((f) => {
+      if (!progressRef.current.doneExtras.includes(`${f.name}|${f.size}|${f.lastModified}`)) preloadPhoto("shop-photos", f, { png: (f.name || "").startsWith("nobg-") });
+    });
+  }, [newImages]);
   const statusRef = useRef(draft?.status || "editing");
   const finishedRef = useRef(false);
   const busyRef = useRef(false);

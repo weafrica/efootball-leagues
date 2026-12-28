@@ -23,12 +23,31 @@ function withKnownType(file) {
   return type ? new File([file], file.name, { type, lastModified: file.lastModified }) : file;
 }
 
+// How many photos travel at once. Three keeps a phone connection busy without
+// choking it; more than that just makes each one slower.
+const MAX_AT_ONCE = 3;
+let running = 0;
+const queue = [];
+function limited(job) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      running += 1;
+      job().then(resolve, reject).finally(() => { running -= 1; const next = queue.shift(); if (next) next(); });
+    };
+    if (running < MAX_AT_ONCE) start(); else queue.push(start);
+  });
+}
+
+// Photos already on their way (or finished), keyed by the file itself, so the
+// same photo is never sent twice.
+const started = new WeakMap();
+
 // Returns the photo's public web address once it is uploaded.
 //   bucket: where it goes (the shop uses "shop-photos")
 //   options.prefix: text put in front of the file name
 //   options.png: keep it a PNG (a photo with its background removed must stay
 //     see-through; a JPEG would turn the clear areas black)
-export async function uploadPhoto(bucket, rawFile, options = {}) {
+async function sendPhoto(bucket, rawFile, options = {}) {
   const { prefix = "", maxDimension = 1000, quality = 0.85, png = false } = options;
   if (!rawFile) throw new Error("No photo was chosen.");
   const original = withKnownType(rawFile);
@@ -41,4 +60,25 @@ export async function uploadPhoto(bucket, rawFile, options = {}) {
   }
   const path = `${prefix}${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${FILE_ENDING[file.type]}`;
   return uploadToR2(bucket, path, file, file.type);
+}
+
+// Start sending a photo the moment it is chosen, while the person is still
+// filling in the rest of the form (this is what makes posting feel instant, the
+// way Facebook does it). Nothing waits on this call; if it fails, the real
+// save simply sends the photo again.
+export function preloadPhoto(bucket, rawFile, options = {}) {
+  if (!rawFile || started.has(rawFile)) return;
+  const job = limited(() => sendPhoto(bucket, rawFile, options));
+  job.catch(() => {}); // a failed head start is not an error yet
+  started.set(rawFile, job);
+}
+
+// Same as before for callers: returns the web address. Uses the head start if
+// the photo was already preloaded.
+export async function uploadPhoto(bucket, rawFile, options = {}) {
+  const early = rawFile && started.get(rawFile);
+  if (early) {
+    try { return await early; } catch { started.delete(rawFile); /* send it again below */ }
+  }
+  return limited(() => sendPhoto(bucket, rawFile, options));
 }

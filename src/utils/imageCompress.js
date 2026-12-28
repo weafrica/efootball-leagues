@@ -21,6 +21,11 @@ export async function compressImage(file, opts = {}) {
   if (!file || !file.type || !file.type.startsWith("image/")) return file;
   if (file.type === "image/gif" || file.type === "image/svg+xml") return file;
 
+  // Fast route first (decodes and shrinks without freezing the screen); the
+  // older route below is the fallback for browsers that can't do it.
+  const quick = await fastCompress(file, { maxDimension, quality, mimeType, force });
+  if (quick !== undefined) return quick;
+
   try {
     const img = await loadImage(file);
     const { width, height } = img;
@@ -78,6 +83,32 @@ export async function compressImage(file, opts = {}) {
   } catch (e) {
     return file;
   }
+}
+
+// Returns the finished file, or undefined when this browser can't use the fast
+// route (the caller then uses the older one). Never throws and never hangs.
+async function fastCompress(file, { maxDimension, quality, mimeType, force }) {
+  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas === "undefined") return undefined;
+  const work = (async () => {
+    let bmp;
+    try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); } catch { return undefined; }
+    try {
+      const { width, height } = bmp;
+      if (!width || !height) return undefined;
+      const scale = Math.min(1, maxDimension / Math.max(width, height));
+      if (!force && scale === 1 && file.size <= 400 * 1024) return file;
+      const w = Math.max(1, Math.round(width * scale));
+      const h = Math.max(1, Math.round(height * scale));
+      const canvas = new OffscreenCanvas(w, h);
+      canvas.getContext("2d").drawImage(bmp, 0, 0, w, h);
+      const blob = await canvas.convertToBlob({ type: mimeType, quality });
+      if (!blob || blob.type !== mimeType) return undefined; // browser gave a different format: use the older route
+      if (!force && blob.size >= file.size) return file;
+      const newName = file.name.replace(/\.[^.]+$/, "") + (mimeType === "image/png" ? ".png" : ".jpg");
+      return new File([blob], newName, { type: mimeType, lastModified: Date.now() });
+    } catch { return undefined; } finally { try { bmp.close(); } catch { /* ignore */ } }
+  })();
+  return Promise.race([work, new Promise((resolve) => setTimeout(() => resolve(undefined), 10000))]);
 }
 
 function loadImage(file) {
