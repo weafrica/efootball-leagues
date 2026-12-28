@@ -3925,24 +3925,12 @@ export default function App() {
     for (const k of new URLSearchParams(loc.search).keys()) if (!ignore.test(k)) return true;
     return false;
   });
-  // The installed app is usually just paused when it's closed, so reopening it
-  // would resume wherever it was (inside Matchday). If it was out of sight for
-  // more than half a minute, start over from the front page instead.
-  useEffect(() => {
-    const standalone = window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
-    if (!standalone) return undefined;
-    let hiddenAt = 0;
-    const onVis = () => {
-      if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
-      if (hiddenAt && Date.now() - hiddenAt > 30000) {
-        hiddenAt = 0;
-        try { sessionStorage.removeItem("wa_welcome_done"); } catch (e) { /* ignore */ }
-        window.location.replace("/");
-      }
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, []);
+  // The installed app used to start over from the front page when it had been
+  // out of sight for more than half a minute. That reload threw away whatever
+  // the person was doing (and any upload in progress), so switching to another
+  // app and back felt like the app had closed. It now stays exactly where it
+  // was. Opening the app after it has really been closed still starts on the
+  // front page (see welcomeDone above).
   const finishWelcome = () => { setWelcomeDone(true); };
   // The shop's "Other apps" button: leave the shop and go back to the front
   // page (the same page guests see). Any /shop link that opened the shop is
