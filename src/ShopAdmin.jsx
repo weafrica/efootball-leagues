@@ -2,7 +2,7 @@
 // out of Shop.jsx so shoppers never download them. Loaded on demand by Shop.jsx.
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { holdAwake } from "./utils/keepAwake.js";
+import { holdAwake, notifyIfAway } from "./utils/keepAwake.js";
 import { supabase } from "./supabaseClient";
 import { toProxiedUrl } from "./utils/mediaUrl";
 import { uploadPhoto } from "./utils/photoUpload";
@@ -392,6 +392,7 @@ function ProductFormModal({ product, allProducts = [], departments, categories, 
     release();
     busyRef.current = false;
     setSaving(false);
+    notifyIfAway(ok ? "Product saved" : "Product upload needs attention", ok ? `${name.trim()} is saved.` : "Open the shop to finish saving it.");
     if (ok) { finishedRef.current = true; await delDraft(DRAFT_KEY); onClose(); return; }
     attemptRef.current += 1;
     const n = attemptRef.current;

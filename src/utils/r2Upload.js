@@ -113,18 +113,18 @@ async function attemptUpload(pathname, file, contentType) {
   return uploadViaServer(pathname, file, contentType);
 }
 
-// Wait while the device is offline or the app is in the background (an installed
-// app is paused by the phone then), instead of burning an attempt on a dead connection.
+// Wait only while the device is offline, instead of burning an attempt on a dead
+// connection. Being in the background no longer pauses an upload: it keeps
+// going while the person is in another app (see utils/keepAwake.js).
 function waitUntilReady(maxMs = 300000) {
-  const ready = () => (typeof navigator === "undefined" || navigator.onLine !== false) && (typeof document === "undefined" || !document.hidden);
+  const ready = () => typeof navigator === "undefined" || navigator.onLine !== false;
   if (ready()) return Promise.resolve();
   return new Promise((resolve) => {
     let t;
-    const cleanup = () => { clearTimeout(t); window.removeEventListener("online", done); document.removeEventListener("visibilitychange", done); };
+    const cleanup = () => { clearTimeout(t); window.removeEventListener("online", done); };
     const done = () => { if (!ready()) return; cleanup(); resolve(); };
     t = setTimeout(() => { cleanup(); resolve(); }, maxMs);
     window.addEventListener("online", done);
-    document.addEventListener("visibilitychange", done);
   });
 }
 async function uploadToR2Inner(bucket, path, file, contentType) {

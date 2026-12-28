@@ -10,6 +10,35 @@
 let holds = 0;
 let lock = null;
 let wired = false;
+// A browser lock held for as long as work is running. Chrome does not freeze a
+// page that is holding one, so an upload carries on after the person switches
+// to another app (it is only a request not to pause us; the phone can still
+// stop an app if it badly needs the memory or the battery).
+let busyLock = null;
+
+function takeBusyLock() {
+  try {
+    if (busyLock || !navigator.locks?.request) return;
+    let letGo;
+    const held = new Promise((resolve) => { letGo = resolve; });
+    busyLock = letGo;
+    navigator.locks.request("wa-background-work", () => held).catch(() => { busyLock = null; });
+  } catch { busyLock = null; /* not supported — carry on without it */ }
+}
+function dropBusyLock() {
+  if (busyLock) { try { busyLock(); } catch { /* ignore */ } busyLock = null; }
+}
+
+// Tells the person a save finished (or needs them) when they are in another
+// app. Only if they have already allowed notifications; this never asks.
+export async function notifyIfAway(title, body) {
+  try {
+    if (typeof document === "undefined" || document.visibilityState === "visible") return;
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    const reg = await navigator.serviceWorker?.ready;
+    await reg?.showNotification(title, { body, tag: "wa-shop-save", icon: "/icons/icon-192.png", badge: "/icons/icon-192.png" });
+  } catch { /* notifications unavailable — fine */ }
+}
 
 async function acquire() {
   try {
@@ -40,11 +69,13 @@ export function holdAwake() {
   wire();
   holds += 1;
   acquire();
+  takeBusyLock();
   let released = false;
   return () => {
     if (released) return;
     released = true;
     holds = Math.max(0, holds - 1);
+    if (holds === 0) dropBusyLock();
     if (holds === 0 && lock) { try { lock.release(); } catch { /* already released */ } lock = null; }
   };
 }
