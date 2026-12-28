@@ -89,7 +89,7 @@ async function postJson(body, tries = 4) {
   let last;
   for (let t = 0; t < tries; t++) {
     try {
-      const res = await timedFetch("/api/r2-upload-chunked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, CHUNK_TIMEOUT_MS);
+      const res = await timedFetch("/api/r2-upload-proxy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, CHUNK_TIMEOUT_MS);
       const json = await res.json().catch(() => ({}));
       if (res.ok) return json;
       if (res.status >= 500 || res.status === 429) { last = new RetryableError(`${json.error || FRIENDLY} (server ${res.status})`); }
