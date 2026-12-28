@@ -32,12 +32,16 @@ const KNOWN_BUCKETS = new Set([
 // timeout via withTimeout wrapping the whole thing, not each leg
 // separately — minting is near-instant, so in practice the timeout is
 // almost entirely budget for the PUT.
-const UPLOAD_TIMEOUT_MS = 600000; // covers up to MAX_TRIES attempts
+const UPLOAD_TIMEOUT_MS = 16 * 60 * 1000; // covers up to MAX_TRIES attempts of ATTEMPT_MS each, plus the pauses between them
 
 const FRIENDLY = "Couldn't upload the photo. Check your connection and try again.";
 const DIRECT_TIMEOUT_MS = 40000; // the direct-to-R2 leg: if this network can't reach R2 quickly, stop waiting
-const TRY_TIMEOUT_MS = 90000; // per request: a stalled connection fails fast and gets retried
-const MAX_TRIES = 6;
+const TRY_TIMEOUT_MS = 90000; // asking the server for an upload ticket: quick, so a stalled one fails fast and gets retried
+// A photo is given up to five minutes to finish going up (a slow connection is
+// not a failed one). Only if it is still not done after that does the app stop
+// and try again from the start.
+const ATTEMPT_MS = 5 * 60 * 1000;
+const MAX_TRIES = 3;
 
 // fetch that gives up after TRY_TIMEOUT_MS instead of hanging on a bad signal.
 async function timedFetch(url, opts, ms = TRY_TIMEOUT_MS) {
@@ -53,12 +57,12 @@ class RetryableError extends Error {}
 
 // Same-origin fallback: send the bytes to our own server, which puts them in
 // R2. Used when the direct browser-to-R2 request fails to even connect.
-async function uploadViaServer(pathname, file, contentType) {
+async function uploadViaServer(pathname, file, contentType, ms = ATTEMPT_MS) {
   let res;
   try {
     res = await timedFetch(`/api/r2-upload-proxy?pathname=${encodeURIComponent(pathname)}&contentType=${encodeURIComponent(contentType)}`, {
       method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
-    });
+    }, ms);
   } catch (e) { throw new RetryableError(`${FRIENDLY} (server upload: ${e.name === "AbortError" ? "timed out" : e.message})`); }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -81,12 +85,16 @@ let directBlocked = false;
 const VIA_SERVER_MAX = 3.5 * 1024 * 1024;
 
 async function attemptUpload(pathname, file, contentType) {
+  // One attempt gets ATTEMPT_MS in total, shared by every step below, so a slow
+  // first step leaves less time for the next rather than stretching the attempt.
+  const t0 = Date.now();
+  const left = () => Math.max(30000, ATTEMPT_MS - (Date.now() - t0));
   let serverErr = null;
   if (file.size <= VIA_SERVER_MAX) {
-    try { return await uploadViaServer(pathname, file, contentType); }
+    try { return await uploadViaServer(pathname, file, contentType, left()); }
     catch (e) { if (!(e instanceof RetryableError)) throw e; serverErr = e; /* try the direct route below */ }
   } else if (directBlocked) {
-    return uploadViaServer(pathname, file, contentType); // too big for a server request, but direct is blocked: surfaces the clear "too large" error
+    return uploadViaServer(pathname, file, contentType, left()); // too big for a server request, but direct is blocked: surfaces the clear "too large" error
   }
   let url, publicUrl;
   try {
@@ -105,12 +113,13 @@ async function attemptUpload(pathname, file, contentType) {
     throw e;
   }
   try {
-    const putRes = await timedFetch(url, { method: "PUT", headers: { "Content-Type": contentType }, body: file }, DIRECT_TIMEOUT_MS);
+    // Not blocked, just slow: keep going for whatever is left of this attempt's five minutes.
+    const putRes = await timedFetch(url, { method: "PUT", headers: { "Content-Type": contentType }, body: file }, directBlocked ? DIRECT_TIMEOUT_MS : left());
     if (putRes.ok) return publicUrl;
     directBlocked = true;
   } catch (e) { directBlocked = true; /* "Failed to fetch" / timeout: CORS or network */ }
   if (serverErr) throw serverErr; // both routes failed: report the server's error and let the retry loop go again
-  return uploadViaServer(pathname, file, contentType);
+  return uploadViaServer(pathname, file, contentType, left());
 }
 
 // Wait only while the device is offline, instead of burning an attempt on a dead
