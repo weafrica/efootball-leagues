@@ -5,7 +5,7 @@
 //    open the shop and the other games straight away; a username is only
 //    asked for when they pick Matchday (the eFootball leagues).
 import React from "react";
-import { ShoppingBag, Crown, Gamepad2, Globe2, BookOpen, Trophy, Dices, LogOut, ArrowRight } from "lucide-react";
+import { ShoppingBag, Crown, Gamepad2, Globe2, BookOpen, Trophy, Dices, Wallet, LogOut, ArrowRight } from "lucide-react";
 
 const GOLD = "#D4A017";
 
@@ -44,6 +44,7 @@ const TILES = [
   { key: "planetearth", label: "Planet Earth", Icon: Globe2 },
   { key: "ludo", label: "Ludo", Icon: Dices },
   { key: "sesothoMatch", label: "Language Learning", Icon: BookOpen },
+  { key: "cashBook", label: "Cash Book", note: "Track your money", Icon: Wallet },
   // Stories tile hidden for now (app + data kept)
 ];
 

@@ -5,6 +5,7 @@ import { ShopHeroBanner } from "./ShopHeroBanner.jsx";
 import { logActivity } from "./activityLog";
 import { compressImage } from "./utils/imageCompress";
 import CashLadder from "./CashLadder";
+import CashBookPage, { CashBookWidget } from "./cashbook/CashBook.jsx";
 import ChampionsLeague, { ChampionsLeagueHomeSection } from "./ChampionsLeague";
 import CashLadderAdmin from "./CashLadderAdmin";
 import { proxiedSignedUrl, toProxiedUrl } from "./utils/mediaUrl";
@@ -131,6 +132,8 @@ const THEME_KEY = "efootball-theme-v1";
 const SHOPPER_SIGNIN_KEY = "weafrica-shopper-signin-v1";
 // Set when a guest taps "New league": after signing in they go straight to the create-league screen.
 const CREATE_LEAGUE_SIGNIN_KEY = "weafrica-create-league-signin-v1";
+// Set when a guest signs in from the Cash Book, so they land back in it.
+const CASHBOOK_SIGNIN_KEY = "weafrica-cashbook-signin-v1";
 const ACCENT_KEY = "efootball-accent-v1";
 const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000;
 export const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -8690,6 +8693,7 @@ export default function App() {
         onSignIn={() => finishWelcome()} onRequireAuth={() => finishWelcome()}
         initialShopProductId={shopDeepLinkProductId} startInShop={shopHomeLink}
         signedIn={{
+          userId: session.user.id,
           name: displayNameFor(session, profile),
           avatar: session?.user?.user_metadata?.avatar_url || session?.user?.user_metadata?.picture || null,
           onContinue: finishWelcome,
@@ -8702,7 +8706,8 @@ export default function App() {
     return (
       <>
         <PublicHome c={c} theme={theme} toggleTheme={toggleTheme} accentKey={accentKey} setAccent={setAccent}
-          onSignIn={(stay, fromShop) => signInWithGoogle(stay, fromShop)}
+          onSignIn={(stay, fromShop) => { try { localStorage.removeItem(CASHBOOK_SIGNIN_KEY); } catch (e) { /* ignore */ } signInWithGoogle(stay, fromShop); }}
+          onCashBookSignIn={(stay) => { try { localStorage.setItem(CASHBOOK_SIGNIN_KEY, String(Date.now())); } catch (e) { /* ignore */ } signInWithGoogle(stay); }}
           onRequireAuth={(reason, fromShop) => { setAuthFromShop(!!fromShop); setAuthPrompt(reason); }}
           initialShopProductId={shopDeepLinkProductId} startInShop={shopHomeLink} />
         {authPrompt && (
@@ -8749,6 +8754,7 @@ export default function App() {
     if (view === "chess") return liteShell(<ChessPage c={c} session={session} onBack={backToHub} showToast={showToast} />);
     if (view === "planetearth") return liteShell(<PlanetEarthPage c={c} session={session} profile={null} onBack={backToHub} showToast={showToast} />);
     if (view === "glowveld") return liteShell(<GlowveldPage c={c} session={session} profile={null} onBack={backToHub} showToast={showToast} />);
+    if (view === "cashBook") return liteShell(<CashBookPage userId={session.user.id} onBack={backToHub} c={c} />);
     if (view === "sesothoMatch") return liteShell(<SesothoMatchPage onBack={backToHub} c={c} />);
     if (view === "terms") return liteShell(<TermsPage c={c} onBack={backToHub} />);
     if (!wantsMatchdayProfile) {
@@ -8874,6 +8880,7 @@ export default function App() {
     { icon: PlanetEarthIcon, label: "Planet Earth", tourId: "qa-planetearth", onClick: () => { setView("planetearth"); try { window.history.pushState({}, "", "/planetearth"); } catch (e) { /* ignore */ } } },
     { icon: Gamepad2, label: "Ludo", onClick: openLudoApp },
     { icon: BookOpen, label: "Language Learning", onClick: () => setView("sesothoMatch") },
+    { icon: Wallet, label: "Cash Book", onClick: () => setView("cashBook") },
     // Stories tile hidden for now (app + data kept; re-add to show again)
     { icon: Shuffle, label: "Random", tourId: "qa-random", badge: grabbableCount || null, onClick: openChallengesScreen },
     { icon: TrendingUp, label: "Ladder", onClick: openLadderScreen },
@@ -9075,6 +9082,9 @@ export default function App() {
                 <ChessPage c={c} session={session} onBack={goBack} showToast={showToast} />
               </Suspense>
             )}
+            {view === "cashBook" && (
+              <CashBookPage userId={session.user.id} onBack={goBack} c={c} />
+            )}
             {view === "sesothoMatch" && (
               <Suspense fallback={<Loader c={c} />}>
                 <SesothoMatchPage onBack={goBack} c={c} />
@@ -9164,7 +9174,7 @@ export default function App() {
 // does on its own is offer Google sign-in — every actual action (joining a
 // league, sending a challenge, climbing the ladder) is gated by onRequireAuth,
 // which the parent turns into the AuthPromptModal.
-function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onRequireAuth, initialShopProductId, startInShop, signedIn }) {
+function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onRequireAuth, onCashBookSignIn, initialShopProductId, startInShop, signedIn }) {
   // Accent color (used for primary buttons/highlights throughout this page)
   // is picked from ACCENTS and lives in the app root now — see the comment
   // by accentKey's useState in App() — so whatever a guest picks here is
@@ -9197,12 +9207,26 @@ function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onR
   // deliberately doesn't rewrite the initial history entry, which the shop /
   // Ludo / Chess effects above already manage.
   const [guestApp, setGuestApp] = useState(null);
+  const [cashKind, setCashKind] = useState(null); // "in"/"out" when a widget button opened the Cash Book
+  const openCashBook = (kind) => { setCashKind(kind); setGuestApp("cashBook"); };
+  // Back from Google sign-in that started in the Cash Book.
+  useEffect(() => {
+    if (!signedIn) return;
+    try {
+      const startedAt = Number(localStorage.getItem(CASHBOOK_SIGNIN_KEY));
+      localStorage.removeItem(CASHBOOK_SIGNIN_KEY);
+      // Ignore a note left behind by a sign-in that was never finished.
+      if (!startedAt || Date.now() - startedAt > 10 * 60 * 1000) return;
+    } catch (e) { return; }
+    openCashBook(null);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // A signed-in visitor on the front page opens things for real: the shop in
   // the full app (with their account), anything else by continuing in.
   useEffect(() => {
     if (!signedIn) return;
     if (shopOpen) signedIn.onOpenShop();
-    else if (ludoOpen || chessOpen || guestApp) signedIn.onContinue();
+    // The Cash Book works right here on the front page.
+    else if (ludoOpen || chessOpen || (guestApp && guestApp !== "cashBook")) signedIn.onContinue();
   }, [shopOpen, ludoOpen, chessOpen, guestApp]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (guestApp) { try { window.history.pushState({ guestAppOpen: true, guestApp }, ""); } catch (e) { /* ignore */ } }
@@ -9496,6 +9520,9 @@ function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onR
           <Suspense fallback={<Loader c={c} />}>
             <PlanetEarthPage c={c} session={null} profile={null} onBack={() => setGuestApp(null)} showToast={() => {}} />
           </Suspense>
+        ) : guestApp === "cashBook" ? (
+          <CashBookPage userId={signedIn?.userId || null} initialKind={cashKind} onBack={() => setGuestApp(null)}
+            onSignIn={() => onCashBookSignIn(staySignedIn)} c={c} />
         ) : guestApp === "stories" ? (
           <Suspense fallback={<Loader c={c} />}>
             <StoriesPage session={null} showToast={() => {}} onBack={() => setGuestApp(null)} c={c} />
@@ -9534,6 +9561,8 @@ function PublicHome({ c, theme, toggleTheme, accentKey, setAccent, onSignIn, onR
           {/* Stories tile hidden for now */}
           <GuestMenuTile icon={Plus} label="New league" locked onClick={() => { try { localStorage.setItem(CREATE_LEAGUE_SIGNIN_KEY, "1"); } catch (e) { /* ignore */ } onRequireAuth("Sign in to create your own league."); }} c={c} />
         </section>
+
+        <CashBookWidget userId={signedIn?.userId || null} onOpen={openCashBook} c={c} />
 
         {guestLeaguesRevealed && (
         <>
