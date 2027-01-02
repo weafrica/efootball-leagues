@@ -61,7 +61,8 @@ export function summarise(entries, month) {
     }
     if (kind.debt && e.person) {
       const key = `${kind.debt}:${e.person.trim().toLowerCase()}`;
-      const p = people.get(key) || { name: e.person.trim(), side: kind.debt, due: 0 };
+      const p = people.get(key) || { name: e.person.trim(), side: kind.debt, due: 0, family: false };
+      if (e.family) p.family = true;
       // Interest is added to what is due, not to the cash that moved.
       p.due += kind.opens ? Math.round(amount * (1 + Number(e.interest || 0) / 100)) : -amount;
       people.set(key, p);
@@ -84,12 +85,12 @@ export function toCsv(entries) {
   };
   const rows = entries.filter((e) => !e.deleted && KINDS[e.kind])
     .sort((a, b) => a.entry_date.localeCompare(b.entry_date))
-    .map((e) => [e.entry_date, KINDS[e.kind].label, e.person, e.note, KINDS[e.kind].sign * e.amount, e.interest || ""]);
-  return [["Date", "Type", "Person", "Note", "Amount", "Interest %"], ...rows]
+    .map((e) => [e.entry_date, KINDS[e.kind].label, e.person, e.note, KINDS[e.kind].sign * e.amount, e.interest || "", e.cost || "", e.jar || "", e.family ? "yes" : ""]);
+  return [["Date", "Type", "Person", "Note", "Amount", "Interest %", "Cost", "Jar", "Family"], ...rows]
     .map((r) => r.map((v) => (typeof v === "number" ? v : cell(v))).join(",")).join("\n");
 }
 
-const COLUMNS = "id, kind, amount, person, note, interest, entry_date, deleted, updated_at";
+const COLUMNS = "id, kind, amount, person, note, interest, cost, jar, family, entry_date, deleted, updated_at";
 
 // Pushes unsent changes, then pulls the account's entries. Changes made on
 // this device that are still unsent always win over the server's copy.
@@ -104,7 +105,8 @@ export function syncEntries(supabase, userId) {
 async function runSync(supabase, userId) {
   const sent = loadEntries(userId).filter((e) => e.dirty);
   if (sent.length) {
-    const rows = sent.map(({ dirty, ...e }) => ({ ...e, user_id: userId }));
+    // Every row needs every column, or a bulk save would send blanks.
+    const rows = sent.map(({ dirty, ...e }) => ({ person: "", note: "", interest: 0, cost: 0, jar: "", family: false, deleted: false, ...e, user_id: userId }));
     const { error } = await supabase.from("cash_book_entries").upsert(rows);
     if (error) throw error;
   }
@@ -118,7 +120,7 @@ async function runSync(supabase, userId) {
   }
   // Read the device again: something may have been typed while we waited.
   const sentAt = new Map(sent.map((e) => [e.id, e.updated_at]));
-  const merged = new Map(remote.map((e) => [e.id, { ...e, amount: Number(e.amount), interest: Number(e.interest) }]));
+  const merged = new Map(remote.map((e) => [e.id, { ...e, amount: Number(e.amount), interest: Number(e.interest), cost: Number(e.cost) }]));
   for (const e of loadEntries(userId)) {
     if (e.dirty && sentAt.get(e.id) !== e.updated_at) merged.set(e.id, e);
   }
